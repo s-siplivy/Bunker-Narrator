@@ -4,7 +4,8 @@ A private web app for the card game "Bunker". After the players choose who enter
 app will read photos of the cards, invent what happens next, roll the dice and tell the story as one
 MP3 in Russian.
 
-**Status: skeleton only.** The app answers `GET /health` and does nothing else yet.
+**Status: early.** The first start creates an admin, then there is a login and an empty session list.
+The game itself is not there yet.
 
 ## Requirements
 
@@ -16,12 +17,15 @@ The app is served over plain HTTP, for a home LAN or Tailscale only. Do not expo
 ## Run locally
 
 ```powershell
-.\dev.ps1              # http://localhost:8000/health
+.\dev.ps1              # http://localhost:8000
 .\dev.ps1 -Port 8001
 ```
 
 The first run creates `.venv` and installs the dependencies. If PowerShell blocks the script, use
 `powershell -ExecutionPolicy Bypass -File .\dev.ps1`.
+
+The first page asks you to create the admin. Data is kept in `data/`; set `BUNKER_DATA_DIR` to use
+another directory. Variables can also be set in `.env` in the repository root.
 
 ## Tests and CI
 
@@ -64,7 +68,23 @@ docker compose up -d
 docker compose ps      # wait for "healthy"
 ```
 
-Open `http://<pi-address>:8080/health`.
+Open `http://<pi-address>:8080` and create the admin right away: until then, anybody on the network
+can do it.
+
+The app encrypts saved API keys with `BUNKER_SECRET_KEY`, or with a key that it creates in the data
+volume when the variable is empty. If that key changes, everybody has to log in again and the API
+keys have to be entered again.
+
+## Forgotten password
+
+On the Pi, with the user name (leave it out to list the users):
+
+```sh
+cd ~/bunker
+docker compose exec bunker python -m app.reset_password NAME
+```
+
+Locally: `.venv\Scripts\python -m app.reset_password NAME`. The user's old logins stop working.
 
 ## Update
 

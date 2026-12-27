@@ -18,7 +18,7 @@ Push-Location -LiteralPath $RepoRoot
 try {
     Initialize-Venv
     Invoke-Native $VenvPython @(
-        '-m', 'uvicorn', 'app.main:app',
+        '-m', 'uvicorn', '--factory', 'app.main:create_app',
         '--reload', '--reload-dir', 'app',
         '--host', '0.0.0.0', '--port', "$Port"
     )

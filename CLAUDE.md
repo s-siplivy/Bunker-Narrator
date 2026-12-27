@@ -3,8 +3,8 @@
 Private web app for the card game "Bunker": the user photographs the cards, an LLM recognises them
 and writes what happens next, code rolls the dice, and the result is one Russian MP3 with the story.
 Python, FastAPI, server-rendered pages, SQLite; runs in Docker on a Raspberry Pi 5, developed on
-Windows 11. **Current stage: skeleton only** (`GET /health`); update this
-line and the status in `README.md` as features land.
+Windows 11. **Current stage: first start, login and an empty
+session list**; no game yet. Update this line and the status in `README.md` as features land.
 
 ## Start here
 
@@ -31,13 +31,14 @@ Imports only go down: `web -> pipeline -> game / llm / speech -> core`.
 
 | Path | Holds |
 |---|---|
-| `app/main.py` | FastAPI application |
+| `app/main.py` | FastAPI application factory |
+| `app/reset_password.py` | console command for a forgotten password |
 | `app/web/` | routes, `templates/`, `static/` |
 | `app/pipeline/` | generation stages and the background worker |
 | `app/game/` | pure rules: no web, database, LLM or other `app` imports, no I/O |
 | `app/llm/` | providers, schemas, cache; `prompts/` has one file per stage |
 | `app/speech/` | engines, text normalisation, effects, mixing |
-| `app/core/` | config, database, encryption, storage paths |
+| `app/core/` | config, database, settings store, encryption, users, storage paths |
 
 `game`, `llm` and `speech` do not import each other; `pipeline` connects them.
 

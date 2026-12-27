@@ -1,0 +1,72 @@
+"""User accounts."""
+
+import secrets
+import sqlite3
+from dataclasses import dataclass
+
+from app.core.security import hash_password, verify_password
+
+MIN_PASSWORD_LENGTH = 8
+
+
+@dataclass(frozen=True)
+class User:
+    """An account, without its password hash."""
+
+    id: int
+    name: str
+    is_admin: bool
+    login_key: str
+
+
+def any_user_exists(conn: sqlite3.Connection) -> bool:
+    """Tell whether the first start is over."""
+    return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+
+def create_first_admin(conn: sqlite3.Connection, name: str, password: str) -> bool:
+    """Create the admin of a fresh installation; False when a user already exists."""
+    # One statement checks and inserts, so of two simultaneous requests only one succeeds.
+    cursor = conn.execute(
+        "INSERT INTO users (name, password_hash, is_admin, login_key)"
+        " SELECT ?, ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
+        (name, hash_password(password), _new_login_key()),
+    )
+    return cursor.rowcount == 1
+
+
+def get_user(conn: sqlite3.Connection, user_id: int) -> User | None:
+    """Find a user by id."""
+    return _to_user(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
+
+
+def check_login(conn: sqlite3.Connection, name: str, password: str) -> User | None:
+    """Return the user when the name and the password match."""
+    row = conn.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
+    if row is None or not verify_password(password, row["password_hash"]):
+        return None
+    return _to_user(row)
+
+
+def set_password(conn: sqlite3.Connection, name: str, password: str) -> bool:
+    """Change a password and end all logins of the user; False when there is no such user."""
+    cursor = conn.execute(
+        "UPDATE users SET password_hash = ?, login_key = ? WHERE name = ?",
+        (hash_password(password), _new_login_key(), name),
+    )
+    return cursor.rowcount == 1
+
+
+def user_names(conn: sqlite3.Connection) -> list[str]:
+    """List all user names."""
+    return [row["name"] for row in conn.execute("SELECT name FROM users ORDER BY name")]
+
+
+def _new_login_key() -> str:
+    return secrets.token_hex(16)
+
+
+def _to_user(row: sqlite3.Row | None) -> User | None:
+    if row is None:
+        return None
+    return User(row["id"], row["name"], bool(row["is_admin"]), row["login_key"])

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Первый запуск{% endblock %}
+{% block content %}
+<h1>Первый запуск</h1>
+<p>Создайте администратора. С этим именем и паролем вы будете входить в приложение.</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form class="card" method="post" action="/setup">
+  <label>Имя
+    <input name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" required>
+  </label>
+  <label>Пароль, не короче {{ min_length }} символов
+    <input name="password" type="password" autocomplete="new-password"
+           minlength="{{ min_length }}" required>
+  </label>
+  <label>Пароль ещё раз
+    <input name="repeat" type="password" autocomplete="new-password" required>
+  </label>
+  <button>Создать</button>
+</form>
+{% endblock %}

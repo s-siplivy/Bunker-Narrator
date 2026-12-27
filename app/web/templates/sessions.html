@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Сессии{% endblock %}
+{% block content %}
+<h1>Сессии</h1>
+{% for session in sessions %}
+<p class="card">Сессия {{ session.id }} <span class="muted">{{ session.created_at[:10] }}</span></p>
+{% else %}
+<p class="card muted">Пока нет ни одной сессии.</p>
+{% endfor %}
+{% endblock %}
