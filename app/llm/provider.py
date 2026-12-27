@@ -30,6 +30,10 @@ class Request[A: BaseModel]:
     photos: tuple[bytes, ...] = ()  # JPEG
     # Raises ValueError, in English, when a well-formed answer does not fit the data.
     check: Callable[[A], None] | None = None
+    # Whether the same instructions will be sent again within minutes. Only then is it worth paying
+    # for a cache write.
+    repeats_instructions: bool = False
+    correction: str = ""  # ours: what was wrong with the previous answer
 
     @property
     def data_text(self) -> str:
@@ -38,13 +42,32 @@ class Request[A: BaseModel]:
         return f"<game_data>\n{json}\n</game_data>"
 
     @property
+    def texts(self) -> list[str]:
+        """The texts after the photos. The correction is last: what is before it stays cacheable."""
+        return [self.data_text, self.correction] if self.correction else [self.data_text]
+
+    @property
     def answer_schema(self) -> dict[str, Any]:
         """JSON schema of the answer, in the strict subset that every provider accepts."""
         return self.answer.model_json_schema()
 
 
+@dataclass(frozen=True)
+class Usage:
+    """The tokens of one answer that are billed, whether the answer is usable or not."""
+
+    model: str  # the one that worked, which may be a fallback
+    input: int  # neither read from the cache of the provider nor written to it
+    cache_read: int
+    cache_write: int
+    output: int  # with thinking
+
+
+type Report = Callable[[Usage], None]
+
+
 class Provider(Protocol):
-    """One LLM service with a chosen model."""
+    """One LLM service with a chosen model. The real ones report the usage of every answer."""
 
     name: str
     model: str
@@ -61,10 +84,10 @@ def ask[A: BaseModel](provider: Provider, request: Request[A]) -> A:
     except InvalidAnswerError as error:
         logger.warning("%s: invalid %s: %s", provider.name, request.answer.__name__, error.reason)
         correction = (
-            "\n\n## Correction\n\nYour previous answer to this request was rejected:\n"
+            "## Correction\n\nYour previous answer to this request was rejected:\n"
             f"{error.reason}\nAnswer again in full and avoid this mistake."
         )
-    return _ask_once(provider, replace(request, instructions=request.instructions + correction))
+    return _ask_once(provider, replace(request, correction=correction))
 
 
 def _ask_once[A: BaseModel](provider: Provider, request: Request[A]) -> A:

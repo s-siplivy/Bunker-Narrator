@@ -4,10 +4,12 @@
 {% block page %}
 {% if sessions %}
 <p class="muted">Игр: {{ sessions | length }}, на диске {{ sizes.values() | sum | size }}. Игры хранятся, пока их не удалят.</p>
+{% if usage_total %}<p class="muted">Токены этих игр: {{ usage_total }}.</p>{% endif %}
 {% for session in sessions %}
 <section class="card compact">
   <h2><a href="/sessions/{{ session.id }}">Игра {{ session.id }}</a> <span class="badge {{ session.status }}">{{ labels[session.status] }}</span></h2>
   <p class="muted">{{ session.author }} · {{ parts.date(session) }} · {{ sizes[session.id] | size }}</p>
+  {% if usages[session.id] %}<p class="muted">Токены: {{ usages[session.id] }}</p>{% endif %}
   {{ parts.delete_session(session, from_history=true) }}
 </section>
 {% endfor %}

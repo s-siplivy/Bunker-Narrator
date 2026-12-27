@@ -25,11 +25,13 @@ from app.pipeline.photos import PhotoError, directory_lock, store_photo
 from app.pipeline.recognition import next_zone
 from app.pipeline.settings import NEW_GAME_SECTION, NewGameDefaults
 from app.pipeline.state import SessionState, Zone, ZonePhotos, load_state
+from app.pipeline.usage import load_usage
 from app.web import forms
 from app.web.auth import CurrentUser
 from app.web.forms import ZONE_LABELS, UploadForm
 from app.web.result import describe_game
 from app.web.templating import templates
+from app.web.usage import describe_usage
 
 router = APIRouter()
 
@@ -106,6 +108,9 @@ def session_page(
     if session.status == Status.REVIEW:
         return _review_page(request, user, session, state, notice="Сохранено." if saved else "")
     context: dict[str, Any] = {"session": session, "state": state}
+    if session.status in (Status.FAILED, Status.DONE):
+        with db.connect(_config(request).db_path) as conn:
+            context["usage"] = describe_usage(load_usage(conn, session_id))
     if session.status == Status.FAILED:
         context |= {"stage": next_stage(state), "is_story_unfinished": is_story_unfinished(state)}
         context |= {"tones": TONES, "lengths": LENGTHS, "max_wishes": forms.MAX_WISHES}

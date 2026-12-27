@@ -259,6 +259,18 @@ section.card.compact {
   gap: 0.25rem;
 }
 
+.usage dl {
+  margin: 0.5rem 0 1rem;
+}
+
+.usage dd {
+  margin: 0 0 0.75rem;
+}
+
+.prices .settings {
+  padding: 0.5rem 0 1rem;
+}
+
 .compact .badge {
   font-weight: 400;
 }

@@ -2,6 +2,9 @@
 
 Recognition is cached. Creative stages are not, otherwise every game would get the same events;
 the caller stores their results.
+
+repeats_instructions tells that the same stage runs several times in a game, once for each team or
+chapter, so the provider should keep its instructions in the prompt cache.
 """
 
 from collections.abc import Callable, Iterable
@@ -57,9 +60,16 @@ def recognize_team(
     photos: list[bytes],
     data: TeamInput,
     refresh: bool = False,
+    repeats_instructions: bool = False,
 ) -> TeamAnswer:
     """Read the characters of one team from JPEG photos. refresh ignores the cached answer."""
-    request = Request(_prompt("recognize_team"), data, TeamAnswer, tuple(photos))
+    request = Request(
+        _prompt("recognize_team"),
+        data,
+        TeamAnswer,
+        tuple(photos),
+        repeats_instructions=repeats_instructions,
+    )
     return ask_cached(db_path, provider, request, lambda a: bool(a.characters), refresh)
 
 
@@ -93,7 +103,10 @@ def invent_events(
 
 
 def assess_events(
-    provider: Provider, data: AssessmentInput, admin_instructions: str = ""
+    provider: Provider,
+    data: AssessmentInput,
+    admin_instructions: str = "",
+    repeats_instructions: bool = False,
 ) -> AssessmentAnswer:
     """Judge how the cards of one team affect each of its events."""
     characters = {c.id for c in data.characters}
@@ -115,7 +128,14 @@ def assess_events(
             )
 
     instructions = _prompt("assessment", admin_instructions=admin_instructions)
-    return ask(provider, Request(instructions, data, AssessmentAnswer, check=check))
+    request = Request(
+        instructions,
+        data,
+        AssessmentAnswer,
+        check=check,
+        repeats_instructions=repeats_instructions,
+    )
+    return ask(provider, request)
 
 
 def assess_final(
@@ -138,7 +158,11 @@ def assess_final(
 
 
 def write_chapter(
-    provider: Provider, data: ChapterInput, tone: str, admin_instructions: str = ""
+    provider: Provider,
+    data: ChapterInput,
+    tone: str,
+    admin_instructions: str = "",
+    repeats_instructions: bool = False,
 ) -> ChapterAnswer:
     """Write the story of one bunker or of the final."""
     roles = {NARRATOR} | {c.id for c in data.characters}
@@ -161,7 +185,14 @@ def write_chapter(
             raise ValueError(f'no line of the "{NARRATOR}" in: {", ".join(silent)}')
 
     instructions = _prompt("stories", tone, admin_instructions)
-    answer = ask(provider, Request(instructions, data, ChapterAnswer, check=check))
+    request = Request(
+        instructions,
+        data,
+        ChapterAnswer,
+        check=check,
+        repeats_instructions=repeats_instructions,
+    )
+    answer = ask(provider, request)
     for story in answer.events:
         story.lines = _until_narrator(story.lines)
     answer.epilogue = _until_narrator(answer.epilogue)

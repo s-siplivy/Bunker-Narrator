@@ -30,7 +30,8 @@ def recognize_zone(
     else:
         team = state.team(zone)
         data = TeamInput(team=zone.value, photo_count=len(images), people_count=team.people_count)
-        answer = stages.recognize_team(provider, db_path, images, data, photos.refresh)
+        both_teams = all(state.photos[z].files for z in (Zone.MAIN, Zone.RESERVE))
+        answer = stages.recognize_team(provider, db_path, images, data, photos.refresh, both_teams)
         found = [
             (c.name, Gender(c.gender), [(t.text, TraitKind(t.kind)) for t in c.traits])
             for c in answer.characters

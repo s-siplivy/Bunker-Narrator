@@ -10,7 +10,8 @@ from app.llm.claude import ClaudeProvider
 from app.llm.demo import DemoProvider
 from app.llm.errors import KeyMissingError
 from app.llm.openai_compatible import GEMINI_URL, OPENAI_URL, OpenAiProvider
-from app.llm.provider import Provider
+from app.llm.prices import Price
+from app.llm.provider import Provider, Report
 
 SECTION = "llm"
 ANSWER_TIMEOUT = 900.0  # seconds; see MAX_TOKENS in claude.py
@@ -53,14 +54,19 @@ class LlmSettings(BaseModel):
     openai_key: Key = SecretStr("")
     gemini_model: str = SERVICES["gemini"].models[0]
     gemini_key: Key = SecretStr("")
+    prices: dict[str, Price] = {}  # by model, only where they differ from KNOWN_PRICES
 
 
 def create_provider(
     settings: LlmSettings,
     timeout: float = ANSWER_TIMEOUT,
     transport: httpx2.BaseTransport | None = None,
+    report: Report = lambda usage: None,
 ) -> Provider:
-    """Build the chosen provider. Raises KeyMissingError when it has no key."""
+    """Build the chosen provider. Raises KeyMissingError when it has no key.
+
+    report gets the usage of every answer that is billed. The demo provider costs nothing.
+    """
     name = settings.provider
     if name == "demo":
         return DemoProvider()
@@ -69,6 +75,6 @@ def create_provider(
     if not key:
         raise KeyMissingError
     if name == "claude":
-        return ClaudeProvider(key, model, timeout, transport)
+        return ClaudeProvider(key, model, timeout, transport, report)
     url = OPENAI_URL if name == "openai" else GEMINI_URL
-    return OpenAiProvider(name, url, key, model, timeout, transport)
+    return OpenAiProvider(name, url, key, model, timeout, transport, report)
