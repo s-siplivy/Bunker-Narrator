@@ -141,7 +141,7 @@ class Worker:
                 forget_session(conn, session_id)
 
     def _remove_old_recordings(self) -> None:
-        """Delete the recordings that a newer one has replaced, or that a crash left behind.
+        """Delete the recordings before the previous one, and those that a crash left behind.
 
         Only this thread makes recordings, so none of them is still on its way to the state.
         """
@@ -156,11 +156,11 @@ class Worker:
             if saved is None:
                 continue  # deleted: _remove_deleted takes the whole directory
             try:
-                current = SessionState.model_validate_json(saved).audio_file
+                state = SessionState.model_validate_json(saved)
             except ValueError:
                 continue  # unreadable; better too many files than a lost one
             for path in recordings:
-                if path.name != current:
+                if path.name not in (state.audio_file, state.previous_audio_file):
                     try:
                         path.unlink(missing_ok=True)
                     except OSError:  # Windows, while it is being played

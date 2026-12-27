@@ -3,40 +3,70 @@
 "use strict";
 
 // Dates come in UTC.
-for (const time of document.querySelectorAll("time[datetime]")) {
-  time.textContent = new Date(time.dateTime).toLocaleString("ru", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+function localizeDates(root) {
+  for (const time of root.querySelectorAll("time[datetime]")) {
+    time.textContent = new Date(time.dateTime).toLocaleString("ru", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  }
 }
 
-// --- Progress: ask the same page again and take its list of steps.
+localizeDates(document);
+
+// Narrow screens show the tabs in one row that can be moved.
+document.querySelector(".tabs [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
+
+// A field that the browser complains about may be in a closed part.
+document.addEventListener("invalid", (event) => {
+  for (let part = event.target.closest("details"); part; part = part.parentElement.closest("details")) {
+    part.open = true;
+  }
+}, true);
+
+// A plain form whose answer takes long says that it is on its way.
+document.addEventListener("submit", ({ submitter }) => {
+  if (!submitter?.dataset.wait) return;
+  submitter.textContent = submitter.dataset.wait;
+  // Later, because the browser leaves out disabled buttons.
+  setTimeout(() => submitter.form.querySelectorAll("button").forEach((button) => (button.disabled = true)));
+  addEventListener("pageshow", (event) => event.persisted && location.reload());
+});
+
+// --- Progress: ask the same page again and take its steps, or its list of games.
 
 const progress = document.getElementById("progress");
-if (progress) setTimeout(updateProgress, 1500);
+const PAUSE = progress?.matches(".sessions") ? 5000 : 1500;
+if (progress) setTimeout(updateProgress, PAUSE);
 
 async function updateProgress() {
   try {
     const response = await fetch(location.href);
     const page = parse(await response.text());
     const fresh = page.getElementById("progress");
-    if (!fresh || page.title !== document.title || headline(page) !== headline(document)) {
-      // Whoever listens to the old recording is not cut off.
-      if (!isListening()) {
-        location.reload();
-        return;
-      }
-    } else if (fresh.innerHTML !== progress.innerHTML) {
-      progress.innerHTML = fresh.innerHTML;
+    if (!fresh && page.querySelector("audio") && document.querySelector("audio")) {
+      announceRecording(page);
+      return;
     }
+    if (!fresh || page.title !== document.title || headline(page) !== headline(document)) {
+      location.reload();
+      return;
+    }
+    localizeDates(fresh);
+    if (fresh.innerHTML !== progress.innerHTML) progress.innerHTML = fresh.innerHTML;
   } catch {
     // The phone lost the network; the next try may work.
   }
-  setTimeout(updateProgress, 1500);
+  setTimeout(updateProgress, PAUSE);
 }
 
-function isListening() {
-  return [...document.querySelectorAll("audio")].some((audio) => !audio.paused && !audio.error);
+// No reload: it would cut off whoever listens to the old recording.
+function announceRecording(page) {
+  const failure = page.querySelector("[role=alert]");
+  const link = document.createElement("a");
+  link.href = location.pathname;
+  link.textContent = failure ? "Обновить страницу" : "Открыть новую запись";
+  progress.replaceChildren(failure ? failure.textContent.trim() : "Новая запись готова.", " ", link);
 }
 
 function headline(page) {
@@ -79,7 +109,7 @@ for (const box of document.querySelectorAll("[data-photos]")) {
     remove.type = "button";
     remove.className = "remove";
     remove.textContent = "×";
-    remove.setAttribute("aria-label", "Убрать фото");
+    remove.setAttribute("aria-label", `Убрать фото ${file.name}`);
     remove.addEventListener("click", () => {
       files = files.filter((other) => other !== file);
       show();
@@ -103,8 +133,9 @@ document.addEventListener("click", (event) => {
   if ("remove" in button.dataset) {
     const box = button.closest("[data-removable]");
     const texts = [...box.querySelectorAll("input:not([type=checkbox]), textarea")];
-    const isFilledPerson = box.matches(".person") && texts.some((field) => field.value.trim());
-    if (!isFilledPerson || confirm("Убрать человека вместе со всеми картами?")) box.remove();
+    const isFilled = texts.some((field) => field.value.trim());
+    if (isFilled && box.matches(".card-row")) hideCard(box);
+    else if (!isFilled || confirm("Убрать человека вместе со всеми картами?")) box.remove();
   } else if (button.dataset.add === "person") {
     addFrom("new-person", button.previousElementSibling, {
       __zone__: button.dataset.zone,
@@ -117,6 +148,20 @@ document.addEventListener("click", (event) => {
     });
   }
 });
+
+// A tap beside the checkbox must not cost a card. Outside the page its fields are not sent.
+function hideCard(row) {
+  const note = document.createElement("li");
+  note.className = "undo";
+  const back = document.createElement("button");
+  back.type = "button";
+  back.className = "secondary";
+  back.textContent = "Вернуть";
+  back.addEventListener("click", () => note.replaceWith(row));
+  note.append("Карта убрана.", back);
+  row.replaceWith(note);
+  back.focus();
+}
 
 function addFrom(template, list, names) {
   let html = document.getElementById(template).innerHTML;
@@ -141,6 +186,25 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
   const message = form.querySelector(".form-message");
   let busy = false;
   let sent = false;
+  let dirty = false;
+  let hiding = 0;
+
+  for (const kind of ["input", "change", "click"]) {
+    form.addEventListener(kind, (event) => {
+      if (kind === "click" && !event.target.closest(".remove, .undo, [data-add]")) return;
+      dirty = true;
+      event.target.removeAttribute("aria-invalid");
+      if (!busy) message.hidden = true; // it may be about what was just corrected
+    });
+  }
+
+  addEventListener("beforeunload", (event) => {
+    if ((dirty || busy) && !sent) event.preventDefault();
+  });
+  // Whoever deletes the game does not need its edits.
+  document.addEventListener("submit", (event) => {
+    if (event.target.closest(".danger")) dirty = false;
+  });
 
   // The browser may bring the page back from memory after it was sent.
   addEventListener("pageshow", (event) => {
@@ -155,9 +219,15 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
       say(problem, true);
       return;
     }
+    const button = event.submitter;
+    if (button && "again" in button.dataset && !mayReplaceCards(form, button)) return;
     const data = new FormData(form);
-    if (event.submitter?.name) data.append(event.submitter.name, event.submitter.value);
+    if (button?.name) data.append(button.name, button.value);
+    let saved = false;
+    dirty = false; // what is typed from now on is not in this request
     setBusy(true);
+    // After any other button the page is left, and what is typed meanwhile would be lost.
+    if (button?.value !== "save") setLocked(true);
     say(hasPhotos(form) ? "Загружаю фото…" : "Сохраняю…", false);
     try {
       // Not form.action: that finds the buttons with this name.
@@ -165,17 +235,31 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
       const response = await fetch(url, { method: "POST", body: data });
       if (response.redirected && new URL(response.url).pathname === "/login") {
         say("Вход устарел. Войдите в другой вкладке и отправьте форму ещё раз.", true);
+      } else if (response.redirected && new URL(response.url).searchParams.has("saved")) {
+        // Without a reload, which would lead back to the top of a long page.
+        takeFresh(await response.text(), "[data-fresh]");
+        saved = true;
+        const warning = document.getElementById("repeated-names")?.textContent;
+        const result = dirty ? "Сохранено, но последние правки ещё нет." : "Сохранено.";
+        say([result, warning].filter(Boolean).join("\n"), false);
+        if (!dirty && !warning) hiding = setTimeout(() => (message.hidden = true), 4000);
       } else if (response.redirected) {
         sent = true;
         location.assign(response.url);
         return;
       } else {
-        showErrors(await response.text(), response.status);
+        const html = await response.text();
+        showErrors(html, response.status);
+        // The edits may be saved already, so the next attempt must know the new revision.
+        takeFresh(html, "input[data-fresh]");
+        if (!button?.name || button.value === "confirm") showGaps(form);
       }
     } catch {
       say("Нет связи с сервером. Всё осталось на странице, попробуйте ещё раз.", true);
     }
+    dirty ||= !saved;
     setBusy(false);
+    setLocked(false);
   });
 
   function showErrors(html, status) {
@@ -183,22 +267,46 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
     const errors = [...page.querySelectorAll("[role=alert]:not([hidden]) p, p[role=alert]:not([hidden])")];
     const fallback = status === 413 ? "Слишком много данных за один раз." : "Сервер не ответил.";
     say(errors.map((error) => error.textContent).join("\n") || fallback, true);
-    // The edits may be saved already, so the next attempt must know the new revision.
-    for (const fresh of page.querySelectorAll("form[data-upload] input[type=hidden]")) {
-      form.elements[fresh.name].value = fresh.value;
-    }
   }
 
   function setBusy(value) {
     busy = value;
-    for (const button of form.querySelectorAll("button")) button.disabled = value;
+    for (const field of form.elements) if (field.matches("button")) field.disabled = value;
+  }
+
+  // Not the whole form: an inert message would not be read out.
+  function setLocked(value) {
+    for (const part of form.children) part.inert = value && part !== message;
   }
 
   function say(text, isError) {
+    clearTimeout(hiding);
     message.textContent = text;
     message.classList.toggle("error", isError);
     message.hidden = false;
   }
+}
+
+function takeFresh(html, selector) {
+  for (const fresh of parse(html).querySelectorAll(selector)) {
+    document.querySelector(`[data-fresh="${fresh.dataset.fresh}"]`)?.replaceWith(fresh);
+  }
+}
+
+function showGaps(form) {
+  const gaps = [...form.querySelectorAll("[data-needed]")].filter((field) => !field.value.trim());
+  for (const field of gaps) field.setAttribute("aria-invalid", "true");
+  gaps[0]?.scrollIntoView({ block: "center" });
+}
+
+// Recognising replaces the cards of a zone together with the edits.
+function mayReplaceCards(form, button) {
+  const zones = button.value === "refresh.all"
+    ? [...form.querySelectorAll("[data-failed]")].map((mark) => mark.closest("section"))
+    : [button.closest("section")];
+  const fields = zones.flatMap((zone) => [...zone.querySelectorAll("textarea, .person input[name$=name]")]);
+  return !fields.some((field) => field.value.trim())
+    || confirm("Новое распознавание заменит то, что уже есть в этой части, вместе с вашими правками. Продолжить?");
 }
 
 function hasPhotos(form) {

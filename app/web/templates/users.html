@@ -10,7 +10,7 @@
 </label>
 {% endmacro %}
 {% block page %}
-<p class="muted">Администратор видит все игры и настройки, остальные — только свои игры.</p>
+<p class="muted">Администратор видит все игры и настройки, остальные — только свои игры. Пароли меняет только администратор, на этой странице.</p>
 {% for account in accounts %}
 <section class="card compact">
   <h2>{{ account.name }}{% if account.is_admin %} <span class="badge">администратор</span>{% endif %}{% if account.id == user.id %} <span class="badge">это вы</span>{% endif %}</h2>

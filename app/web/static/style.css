@@ -5,6 +5,7 @@
   --text: light-dark(#23201c, #ece7df);
   --muted: light-dark(#6b645b, #a39b90);
   --border: light-dark(#d8d2c8, #3d3933);
+  --field-border: light-dark(#8a8276, #857d72);
   --accent: light-dark(#a3420f, #e58a4e);
   --on-accent: light-dark(#ffffff, #1d1208);
   --error: light-dark(#a61b1b, #ff9a8f);
@@ -13,6 +14,11 @@
 
 * {
   box-sizing: border-box;
+}
+
+/* A field with the focus must not end up under the sticky buttons. */
+html {
+  scroll-padding-bottom: 5rem;
 }
 
 body {
@@ -43,6 +49,29 @@ header form {
   font-size: 1.125rem;
   font-weight: 700;
   text-decoration: none;
+}
+
+/* The body breaks long card texts anywhere, but a label is not cut inside a word. */
+button,
+.button,
+.brand,
+header a {
+  overflow-wrap: break-word;
+}
+
+header a {
+  padding: 0.65rem 0;
+}
+
+header form {
+  min-width: 0;
+}
+
+.user {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 h1 {
@@ -109,7 +138,18 @@ select,
 textarea {
   width: 100%;
   background: var(--bg);
+  border-color: var(--field-border);
   color: var(--text);
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+[aria-invalid] {
+  border-color: var(--error);
+  outline: 1px solid var(--error);
 }
 
 textarea {
@@ -216,7 +256,7 @@ a {
 }
 
 summary {
-  padding: 0.5rem 0;
+  padding: 0.65rem 0;
   color: var(--accent);
   cursor: pointer;
 }
@@ -233,6 +273,22 @@ summary {
   white-space: pre-line;
 }
 
+form[data-upload] > .actions {
+  position: sticky;
+  bottom: 0;
+  padding: 0.5rem 0;
+  background: var(--bg);
+}
+
+/* While the page is being sent. The buttons fade on their own. */
+form > section[inert] {
+  opacity: 0.55;
+}
+
+.actions + .form-message {
+  bottom: 4.25rem;
+}
+
 /* --- Admin area and deleting */
 
 .tabs {
@@ -243,7 +299,7 @@ summary {
 }
 
 .tabs a {
-  padding: 0.5rem 0.75rem;
+  padding: 0.6rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   text-decoration: none;
@@ -309,7 +365,7 @@ section.card.compact {
   text-decoration: none;
 }
 
-.sessions .muted {
+.sessions .line {
   flex-basis: 100%;
 }
 
@@ -374,8 +430,7 @@ section.card.compact {
   position: absolute;
   top: 0;
   right: 0;
-  width: 2.25rem;
-  min-height: 2.25rem;
+  width: 2.75rem;
   background: var(--surface);
   color: var(--text);
 }
@@ -393,6 +448,12 @@ section.card.compact {
   color: var(--accent);
   text-align: center;
   cursor: pointer;
+}
+
+/* The field itself cannot be seen. */
+.photo-input.enhanced label:has([aria-invalid]) {
+  border-color: var(--error);
+  outline: 1px solid var(--error);
 }
 
 .photo-input.enhanced label:focus-within {
@@ -432,13 +493,17 @@ section.card.compact {
 
 .person-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 2.75rem;
+  grid-template-columns: minmax(0, 1fr) 7.5rem 2.75rem;
+  align-items: end;
   gap: 0.5rem;
 }
 
 .person-head label {
-  grid-template-columns: 4rem minmax(0, 1fr);
-  align-items: center;
+  font-size: 0.875rem;
+}
+
+.person-head :is(input, select) {
+  font-size: 1rem;
 }
 
 .person-head label:first-child input {
@@ -469,6 +534,15 @@ section.card.compact {
   border-color: transparent;
   color: var(--muted);
   font-size: 1.25rem;
+}
+
+/* A card that can still be brought back. */
+.undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--muted);
 }
 
 .actions {
@@ -563,4 +637,113 @@ details ul {
 .changes,
 .ending {
   font-weight: 600;
+}
+
+.changes {
+  padding: 0;
+  list-style: none;
+}
+
+/* The signs are text, not emoji: U+FE0E. */
+.changes li {
+  padding-left: 1.5rem;
+}
+
+.changes li::before {
+  display: inline-block;
+  width: 1.5rem;
+  margin-left: -1.5rem;
+}
+
+.changes .death,
+.ending.bad {
+  color: var(--error);
+}
+
+.changes .reward,
+.ending.good {
+  color: var(--good);
+}
+
+.changes .death::before {
+  content: "☠\FE0E";
+}
+
+.changes .reward::before {
+  content: "★";
+}
+
+.changes .harm::before {
+  content: "⚠\FE0E";
+}
+
+.changes .lives::before {
+  content: "♥\FE0E";
+}
+
+.ending {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid currentcolor;
+  background: var(--surface);
+}
+
+.summary ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.summary li :is(a, .muted) {
+  display: inline-block;
+}
+
+.summary li a {
+  padding: 0.65rem 0;
+}
+
+.summary dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.summary dt {
+  color: var(--muted);
+}
+
+.summary dd {
+  margin: 0;
+}
+
+/* --- Phones: every bit of width saves lines */
+
+@media (max-width: 30rem) {
+  header,
+  main {
+    padding-inline: 0.5rem;
+  }
+
+  .card {
+    padding: 0.75rem;
+  }
+
+  .card-row {
+    gap: 0.25rem;
+  }
+
+  .card-row textarea {
+    padding: 0.4rem 0.6rem;
+  }
+
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none; /* it would cover the tabs; a cut tab shows that there is more */
+  }
+
+  .tabs a {
+    white-space: nowrap;
+  }
 }

@@ -16,7 +16,7 @@
     {% if user %}
     <form method="post" action="/logout">
       {% if user.is_admin %}<a href="/admin/llm">Настройки</a>{% endif %}
-      <span class="muted">{{ user.name }}</span>
+      <span class="muted user">{{ user.name }}</span>
       <button class="secondary">Выйти</button>
     </form>
     {% endif %}

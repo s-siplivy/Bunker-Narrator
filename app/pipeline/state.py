@@ -72,6 +72,8 @@ class SessionState(BaseModel):
     voices: dict[str, Voice] = {}  # by character id
     chapters: dict[str, ChapterAnswer] = {}  # "main", "reserve" and "final"
     audio_file: str = ""  # name in the directory of the session; every recording has its own
+    # Somebody may still be listening to it, so it is kept until the next recording.
+    previous_audio_file: str = ""
 
     def team(self, zone: Zone) -> Team:
         """Return the team of a zone."""

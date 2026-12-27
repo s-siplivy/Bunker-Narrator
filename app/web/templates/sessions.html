@@ -4,14 +4,16 @@
 {% block content %}
 <h1>Игры</h1>
 <p><a class="button" href="/sessions/new">Новая игра</a></p>
-{% if sessions %}
-<ul class="sessions">
-  {% for session in sessions %}
+{% if games %}
+<ul class="sessions" {{ 'id="progress"' | safe if is_working }}>
+  {% for game in games %}
+  {% set session = game.session %}
   <li>
     <a class="card" href="/sessions/{{ session.id }}">
       <strong>Игра {{ session.id }}</strong>
-      <span class="badge {{ session.status }}">{{ labels[session.status] }}</span>
-      <span class="muted">
+      <span class="badge {{ session.status }}">{{ game.label }}</span>
+      {% if game.text %}<span class="line">{{ game.text }}</span>{% endif %}
+      <span class="muted line">
         {{ parts.date(session) }}
         {%- if session.user_id != user.id %} · {{ session.author }}{% endif %}
       </span>

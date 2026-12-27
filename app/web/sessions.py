@@ -1,6 +1,7 @@
 """Pages of the game sessions: list, new game, review, progress and result."""
 
 import secrets
+import textwrap
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -13,6 +14,7 @@ from app.core.config import Config
 from app.core.sessions import Session, Status
 from app.core.settings import load_settings
 from app.core.users import User
+from app.llm.settings import SECTION, LlmSettings, has_key
 from app.llm.tones import TONES
 from app.pipeline.generation import (
     is_story_unfinished,
@@ -21,7 +23,7 @@ from app.pipeline.generation import (
     voice_again,
 )
 from app.pipeline.lengths import LENGTHS
-from app.pipeline.photos import PhotoError, directory_lock, store_photo
+from app.pipeline.photos import PhotoError, directory_lock, small_copy, store_photo
 from app.pipeline.recognition import next_zone
 from app.pipeline.settings import NEW_GAME_SECTION, NewGameDefaults
 from app.pipeline.state import SessionState, Zone, ZonePhotos, load_state
@@ -36,6 +38,7 @@ from app.web.usage import describe_usage
 
 router = APIRouter()
 
+WORKING = (Status.UPLOADING, Status.RECOGNIZING, Status.GENERATING)
 STATUS_LABELS = {
     Status.UPLOADING: "Сохраняются фото",
     Status.RECOGNIZING: "Читаются карточки",
@@ -44,10 +47,13 @@ STATUS_LABELS = {
     Status.FAILED: "Остановилась с ошибкой",
     Status.DONE: "Готова",
 }
+VOICED_AGAIN = "Озвучивается заново"
+MAX_LIST_TEXT = 70  # characters of the catastrophe in the list of games
 CHANGED_ELSEWHERE = (
     "Игру уже изменили в другой вкладке. На странице ваш вариант: сохраните его ещё раз, чтобы он"
     " заменил тот, или откройте страницу заново."
 )
+NOT_SAVED = "{}, правки не сохранены. Откройте её из списка игр."
 FormText = Annotated[str, Form()]
 
 
@@ -56,7 +62,22 @@ def session_list(request: Request, user: CurrentUser) -> Response:
     """Show the sessions the user may see."""
     with db.connect(_config(request).db_path) as conn:
         found = sessions.list_sessions(conn, user)
-    return _page(request, user, "sessions.html", {"sessions": found, "labels": STATUS_LABELS})
+    is_working = any(session.status in WORKING for session in found)
+    context = {"games": [_list_item(session) for session in found], "is_working": is_working}
+    return _page(request, user, "sessions.html", context)
+
+
+def _list_item(session: Session) -> dict[str, Any]:
+    try:
+        state = load_state(session)
+    except ValueError:  # such a game can still be deleted in the history
+        state = SessionState()
+    is_voiced_again = session.status == Status.GENERATING and state.audio_file
+    return {
+        "session": session,
+        "label": VOICED_AGAIN if is_voiced_again else STATUS_LABELS[session.status],
+        "text": textwrap.shorten(state.catastrophe, MAX_LIST_TEXT, placeholder="…"),
+    }
 
 
 @router.get("/sessions/new")
@@ -114,7 +135,9 @@ def session_page(
             context["usage"] = describe_usage(load_usage(conn, session_id))
     if session.status == Status.FAILED:
         context |= {"stage": next_stage(state), "is_story_unfinished": is_story_unfinished(state)}
-        context |= {"tones": TONES, "lengths": LENGTHS, "max_wishes": forms.MAX_WISHES}
+        # The chapters of one story must have the same length.
+        lengths = {} if state.chapters else LENGTHS
+        context |= {"tones": TONES, "lengths": lengths, "max_wishes": forms.MAX_WISHES}
         return _page(request, user, "failed.html", context)
     progress = request.app.state.worker.progress(session_id)
     # With a recording the game was complete before; it stays readable while a new one is made.
@@ -130,21 +153,25 @@ def session_page(
 def review(request: Request, user: CurrentUser, session_id: Id, form: UploadForm) -> Response:
     """Save the edits, then do what the pressed button says.
 
-    Buttons: save, confirm, recognize.<zone> for new photos, refresh.<zone> for the same photos.
+    Buttons: save, confirm, recognize.<zone> for new photos, refresh.<zone> for the same photos and
+    refresh.all for all photos that could not be read.
     Only recognize takes new photos; with any other button they are an error, not a silent loss.
     """
+    action, _, target = str(form.get("action") or "save").partition(".")
     session = _find(request, user, session_id)
-    if session.status != Status.REVIEW:
+    is_open = session.status == Status.REVIEW
+    if not is_open and action != "save":
         return _to_session(session_id)
     state = load_state(session)
+    failed = _failed_zones(state)  # before the edits: typed cards settle an error
     errors = forms.read_review(state, form)
-    if form.get("revision") != str(session.revision):
-        return _review_page(request, user, session, state, form, [CHANGED_ELSEWHERE], 409)
+    if not is_open or form.get("revision") != str(session.revision):
+        return _review_page(request, user, session, state, form, [_conflict(session)], 409)
 
     uploads, photo_errors = forms.read_photos(form)
     errors += photo_errors
-    action, _, target = str(form.get("action") or "save").partition(".")
     zone = Zone(target) if action in ("recognize", "refresh") and target in Zone else None
+    zones = failed if (action, target) == ("refresh", "all") else [zone] if zone else []
     if zone and not (uploads.get(zone) if action == "recognize" else state.photos[zone].files):
         errors.append(f"{ZONE_LABELS[zone]}: сначала выберите фото.")
     if action != "recognize":
@@ -164,8 +191,9 @@ def review(request: Request, user: CurrentUser, session_id: Id, form: UploadForm
             status = Status.RECOGNIZING
         except PhotoError as error:
             errors.append(str(error))
-    elif zone and not errors:
-        state.photos[zone].pending = state.photos[zone].refresh = True
+    elif zones and not errors:
+        for chosen in zones:
+            state.photos[chosen].pending = state.photos[chosen].refresh = True
         status = Status.RECOGNIZING
     elif action == "confirm" and not errors:
         status = Status.GENERATING
@@ -177,9 +205,9 @@ def review(request: Request, user: CurrentUser, session_id: Id, form: UploadForm
         _delete_photos(directory, old_files if saved else new_files)
     if errors or not saved:
         session = _find(request, user, session_id)
-        if session.status == Status.REVIEW:
+        if session.status == Status.REVIEW or (action == "save" and not saved):
             state.photos = load_state(session).photos
-            errors, error_status = (errors, 400) if saved else ([CHANGED_ELSEWHERE], 409)
+            errors, error_status = (errors, 400) if saved else ([_conflict(session)], 409)
             return _review_page(request, user, session, state, form, errors, error_status)
     return _to_session(session_id, "?saved=1" if saved and status == Status.REVIEW else "")
 
@@ -198,7 +226,7 @@ def retry(
     if session.status == Status.FAILED:
         state = load_state(session)
         if is_story_unfinished(state):
-            forms.read_story_options(state, tone, length, wishes)
+            forms.read_story_options(state, tone, "" if state.chapters else length, wishes)
         state.error = ""
         _save(request, session, Status.GENERATING, state)
     return _to_session(session_id)
@@ -239,27 +267,31 @@ def delete(
 
 
 @router.get("/sessions/{session_id}/photos/{name}")
-def photo(request: Request, user: CurrentUser, session_id: Id, name: str) -> Response:
-    """Serve a photo to those who may see the session."""
+def photo(
+    request: Request, user: CurrentUser, session_id: Id, name: str, small: bool = False
+) -> Response:
+    """Serve a photo, or a small copy of it, to those who may see the session."""
     session = _find(request, user, session_id)
     # Only names from the state, so the path cannot lead anywhere else.
     if not any(name in photos.files for photos in load_state(session).photos.values()):
         raise HTTPException(404)
-    return FileResponse(
-        _config(request).session_dir(session_id) / name,
-        media_type="image/jpeg",
-        headers={"Cache-Control": "private, max-age=604800, immutable"},
-    )
+    path = _config(request).session_dir(session_id) / name
+    if not path.is_file():
+        raise HTTPException(404)
+    headers = {"Cache-Control": "private, max-age=604800, immutable"}
+    if small:
+        return Response(small_copy(path), media_type="image/jpeg", headers=headers)
+    return FileResponse(path, media_type="image/jpeg", headers=headers)
 
 
 @router.get("/sessions/{session_id}/{name}.mp3")
 def audio(request: Request, user: CurrentUser, session_id: Id, name: str) -> Response:
     """Serve the MP3 to those who may see the session. Players ask for it in ranges."""
     state = load_state(_find(request, user, session_id))
-    if state.audio_file != f"{name}.mp3":
+    if f"{name}.mp3" not in (state.audio_file, state.previous_audio_file):
         raise HTTPException(404)
     return FileResponse(
-        _config(request).session_dir(session_id) / state.audio_file,
+        _config(request).session_dir(session_id) / f"{name}.mp3",
         media_type="audio/mpeg",
         filename=f"Бункер, игра {session_id}.mp3",
         content_disposition_type="inline",
@@ -365,7 +397,10 @@ def _new_page(
     form: FormData | None = None,
     errors: list[str] | None = None,
 ) -> Response:
-    context = _form_context(state, form, errors) | {"form_key": secrets.token_urlsafe(16)}
+    with db.connect(_config(request).db_path) as conn:
+        llm = load_settings(conn, request.app.state.secret, SECTION, LlmSettings)
+    context = _form_context(state, form, errors)
+    context |= {"form_key": secrets.token_urlsafe(16), "has_key": has_key(llm)}
     return _page(request, user, "new.html", context, 400 if errors else 200)
 
 
@@ -383,8 +418,29 @@ def _review_page(
         "session": session,
         "notice": notice,
         "repeated_names": forms.repeated_names(state),
+        "failures": _describe_failures(state),
     }
     return _page(request, user, "review.html", context, error_status if errors else 200)
+
+
+def _conflict(session: Session) -> str:
+    """Say why edits were not saved."""
+    if session.status == Status.REVIEW:
+        return CHANGED_ELSEWHERE
+    is_reading = session.status in (Status.UPLOADING, Status.RECOGNIZING)
+    return NOT_SAVED.format("Фото этой игры сейчас читаются" if is_reading else "Игра уже запущена")
+
+
+def _failed_zones(state: SessionState) -> list[Zone]:
+    return [zone for zone in Zone if state.photos[zone].error and state.photos[zone].files]
+
+
+def _describe_failures(state: SessionState) -> list[str]:
+    """Say why photos were not read. Zones with the same reason, such as no key, share a line."""
+    zones_by_reason: dict[str, list[str]] = {}
+    for zone in _failed_zones(state):
+        zones_by_reason.setdefault(state.photos[zone].error, []).append(ZONE_LABELS[zone])
+    return [f"{', '.join(labels)}: {reason}" for reason, labels in zones_by_reason.items()]
 
 
 def _form_context(

@@ -1,6 +1,18 @@
 {% extends "_admin.html" %}
 {% import "_forms.html" as parts %}
-{% block title %}Настройки LLM{% endblock %}
+{% block title %}Нейросеть{% endblock %}
+{% macro price_fields(model) %}
+<details {{ "open" if model.is_chosen and not model.label or model.has_error }}>
+  <summary>{{ model.name }}: {{ model.label or "цена не задана" }}</summary>
+  <div class="settings">
+    {% for name, label in price_labels.items() %}
+    <label>{{ label }}
+      <input name="{{ model.name }}.{{ name }}" value="{{ model.fields[name] }}" inputmode="decimal" maxlength="12">
+    </label>
+    {% endfor %}
+  </div>
+</details>
+{% endmacro %}
 {% block page %}
 <form class="card" method="post" action="/admin/llm" autocomplete="off">
   <label>Сервис
@@ -34,25 +46,25 @@
   {% endfor %}
   <p class="muted">Проверка сначала сохранит настройки, а потом отправит выбранному сервису один короткий запрос. Это может занять до минуты.</p>
   <div class="actions">
-    <button>Сохранить</button>
-    <button class="secondary" formaction="/admin/llm/test">Сохранить и проверить связь</button>
+    <button class="secondary">Сохранить</button>
+    <button formaction="/admin/llm/test" data-wait="Проверяю связь…">Сохранить и проверить связь</button>
   </div>
 </form>
-<form class="card prices" id="prices" method="post" action="/admin/llm/prices" autocomplete="off">
+<form class="card prices" id="prices" method="post" action="/admin/llm/prices#prices" autocomplete="off">
   <h2>Цены</h2>
+  {% if prices_error %}<p class="error" role="alert">{{ prices_error }}</p>{% endif %}
+  {% if prices_notice %}<p class="notice" role="status">{{ prices_notice }}</p>{% endif %}
   <p class="muted">Доллары США за миллион токенов. По ним считается стоимость игры. Официальные цены на {{ prices_date }} уже вписаны: пустое поле вернёт такую цену. Если её нет, кэш считается по цене входа.</p>
-  {% for model in prices %}
-  <details {{ "open" if model.is_chosen and not model.label or model.has_error }}>
-    <summary>{{ model.name }}: {{ model.label or "цена не задана" }}</summary>
-    <div class="settings">
-      {% for name, label in price_labels.items() %}
-      <label>{{ label }}
-        <input name="{{ model.name }}.{{ name }}" value="{{ model.fields[name] }}" inputmode="decimal" maxlength="12">
-      </label>
-      {% endfor %}
-    </div>
-  </details>
+  {% for model in prices if model.is_of_service %}
+  {{ price_fields(model) }}
   {% endfor %}
+  {% set others = prices | rejectattr("is_of_service") | list %}
+  <details {{ "open" if others | selectattr("has_error") | list }}>
+    <summary>Другие модели: {{ others | length }}</summary>
+    {% for model in others %}
+    {{ price_fields(model) }}
+    {% endfor %}
+  </details>
   <p class="muted">Игры, сыгранные раньше, сохраняют прежнюю стоимость. Если цены у модели не было, она посчитается сейчас.</p>
   <button>Сохранить цены</button>
 </form>
