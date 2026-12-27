@@ -12,6 +12,7 @@ from app.game.models import (
     BunkerSetup,
     Character,
     CheckResult,
+    Consequence,
     EventAssessment,
     EventResult,
     Modifier,
@@ -22,7 +23,7 @@ from app.game.models import (
     Trait,
     TraitKind,
 )
-from app.game.settings import GameSettings
+from app.game.settings import IGNORED_EFFECT, GameSettings
 
 
 def simulate_bunkers(
@@ -55,8 +56,13 @@ def play_final(
     bunkers = simulation.surviving_bunkers
     if not bunkers:
         return None
-    sources = {source for b in bunkers for source in _available_sources(b.survivors, b.inventory)}
-    return _check(settings.final_base_chance, modifiers, sources, settings, rng)
+    sources = {
+        source
+        for b in bunkers
+        for source in _available_sources(b.survivors, b.inventory, b.consequences)
+    }
+    harms = {c.id for b in bunkers for c in b.consequences}
+    return _check(settings.final_base_chance, modifiers, sources, harms, settings, rng)
 
 
 def _simulate_bunker(
@@ -68,6 +74,7 @@ def _simulate_bunker(
         for c in setup.characters
     ]
     inventory = [t for c in setup.characters for t in c.traits if t.kind == TraitKind.ITEM]
+    consequences: list[Consequence] = []
     lives = settings.lives_per_bunker
     assessments: dict[str, EventAssessment] = {}
     for assessment in setup.assessments:
@@ -80,7 +87,8 @@ def _simulate_bunker(
         check = _check(
             base_chance,
             assessment.modifiers,
-            _available_sources(living, inventory),
+            _available_sources(living, inventory, consequences),
+            {c.id for c in consequences},
             settings,
             rng,
         )
@@ -110,8 +118,17 @@ def _simulate_bunker(
             return BunkerResult(
                 events=results, lives_left=lives, lost=True, survivors=[], inventory=[]
             )
+        # Only now: a lost bunker has nothing left that could be damaged.
+        if not check.outcome.is_success and event.consequence:
+            result.consequence = event.consequence
+            consequences.append(event.consequence)
     return BunkerResult(
-        events=results, lives_left=lives, lost=False, survivors=living, inventory=inventory
+        events=results,
+        lives_left=lives,
+        lost=False,
+        survivors=living,
+        inventory=inventory,
+        consequences=consequences,
     )
 
 
@@ -119,15 +136,17 @@ def _check(
     base_chance: int,
     modifiers: list[Modifier],
     sources: set[str],
+    harms: set[str],
     settings: GameSettings,
     rng: Random,
 ) -> CheckResult:
-    """Compute the chance from the available sources and roll."""
+    """Compute the chance from the available sources and roll. Sources in harms cannot help."""
     counted: dict[str, Modifier] = {}
     for modifier in modifiers:
         if modifier.source_id in sources and modifier.source_id not in counted:
             value = _clamp(modifier.value, -settings.modifier_limit, settings.modifier_limit)
-            counted[modifier.source_id] = modifier.model_copy(update={"value": value})
+            if abs(value) > IGNORED_EFFECT and not (value > 0 and modifier.source_id in harms):
+                counted[modifier.source_id] = modifier.model_copy(update={"value": value})
     total = _clamp(
         sum(m.value for m in counted.values()),
         -settings.modifiers_total_limit,
@@ -137,7 +156,7 @@ def _check(
     roll = rng.randint(1, 100)
     return CheckResult(
         base_chance=base_chance,
-        modifiers=[m for m in counted.values() if m.value],
+        modifiers=list(counted.values()),
         modifiers_total=total,
         chance=chance,
         roll=roll,
@@ -153,8 +172,11 @@ def _outcome(roll: int, chance: int, settings: GameSettings) -> Outcome:
     return Outcome.SUCCESS if roll <= chance else Outcome.FAILURE
 
 
-def _available_sources(living: Iterable[Character], inventory: Iterable[Trait]) -> set[str]:
-    return {t.id for c in living for t in c.traits} | {t.id for t in inventory}
+def _available_sources(
+    living: Iterable[Character], inventory: Iterable[Trait], consequences: Iterable[Consequence]
+) -> set[str]:
+    traits = {t.id for c in living for t in c.traits}
+    return traits | {t.id for t in inventory} | {c.id for c in consequences}
 
 
 def _as_trait(reward: Reward, kind: TraitKind) -> Trait:
@@ -170,8 +192,9 @@ def _require_unique_ids(*setups: BunkerSetup) -> None:
     seen: set[str] = set()
     for setup in setups:
         rewards = [e.reward for e in setup.events if e.reward]
+        consequences = [e.consequence for e in setup.events if e.consequence]
         traits = [t for c in setup.characters for t in c.traits]
-        for item in [*setup.characters, *traits, *setup.events, *rewards]:
+        for item in [*setup.characters, *traits, *setup.events, *rewards, *consequences]:
             if item.id in seen:
                 raise ValueError(f"id used twice: {item.id}")
             seen.add(item.id)

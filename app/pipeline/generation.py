@@ -6,6 +6,7 @@ a retry goes on with the stage that failed and finds the rolls of the earlier on
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from random import Random
 
@@ -13,14 +14,17 @@ from app.game import rules
 from app.game.models import (
     BunkerSetup,
     Character,
+    Consequence,
     Event,
     EventAssessment,
     EventResult,
+    EventTime,
     Modifier,
     Reward,
     RewardKind,
     Trait,
 )
+from app.game.settings import IGNORED_EFFECT
 from app.llm import stages
 from app.llm.provider import Provider
 from app.llm.schemas import (
@@ -30,15 +34,23 @@ from app.llm.schemas import (
     ChapterInput,
     EventAnswer,
     EventBrief,
+    EventsAnswer,
     EventsInput,
     FinalAssessmentInput,
-    RewardedEvent,
+    FinalEventAnswer,
+    RatedEvent,
     StoryCharacter,
     StoryEvent,
     StoryReason,
     TeamMember,
 )
-from app.pipeline.chapters import Chapter, PlayedEvent, played_chapters, spoken_reasons
+from app.pipeline.chapters import (
+    Chapter,
+    PlayedEvent,
+    describe_time,
+    named_modifiers,
+    played_chapters,
+)
 from app.pipeline.lengths import LENGTHS, MIN_EVENT_WORDS
 from app.pipeline.settings import Instructions
 from app.pipeline.state import SessionState
@@ -49,6 +61,7 @@ from app.speech.voices import assign_voices
 
 AUDIO_STAGE = "audio"
 AUDIO_FILE = "story.mp3"
+MAX_TIME = 999  # of any unit; more would only be a mistake
 
 
 @dataclass(frozen=True)
@@ -110,13 +123,42 @@ def _invent_events(state: SessionState, tools: Tools) -> None:
         ),
         state.tone,
         tools.instructions.events,
+        _check_times,
     )
     state.main_events = _events("m", answer.main_events)
     state.reserve_shelter = answer.reserve_shelter
     state.reserve_events = _events("r", answer.reserve_events)
     state.final_event = Event(
-        id="final", title=answer.final_event.title, description=answer.final_event.description
+        id="final",
+        title=answer.final_event.title,
+        description=answer.final_event.description,
+        time=_time(answer.final_event),
     )
+
+
+def _check_times(answer: EventsAnswer) -> None:
+    """Raise ValueError with everything that is wrong with the times of the events."""
+    main = [(f"main_events, event {n}", e) for n, e in enumerate(answer.main_events, 1)]
+    reserve = [(f"reserve_events, event {n}", e) for n, e in enumerate(answer.reserve_events, 1)]
+    final = ("final_event", answer.final_event)
+    problems = [
+        f"{where}: the amount of time must be from 1 to {MAX_TIME}"
+        for where, event in [*main, *reserve, final]
+        if not 1 <= event.time.amount <= MAX_TIME
+    ]
+    problems += [
+        f"{where}: {later.time.unit} {later.time.amount} is not later than"
+        f" {earlier.time.unit} {earlier.time.amount} of {before}"
+        for events in (main, reserve)
+        for (before, earlier), (where, later) in pairwise([*events, final])
+        if not _time(later).is_after(_time(earlier))
+    ]
+    if problems:
+        raise ValueError("\n".join(problems))
+
+
+def _time(answer: EventAnswer | FinalEventAnswer) -> EventTime:
+    return EventTime.model_validate(answer.time.model_dump())
 
 
 def _events(prefix: str, answers: list[EventAnswer]) -> list[Event]:
@@ -125,11 +167,13 @@ def _events(prefix: str, answers: list[EventAnswer]) -> list[Event]:
             id=f"{prefix}e{number}",
             title=answer.title,
             description=answer.description,
+            time=_time(answer),
             reward=Reward(
                 id=f"{prefix}e{number}r",
                 kind=RewardKind(answer.reward.kind),
                 text=answer.reward.text,
             ),
+            consequence=Consequence(id=f"{prefix}e{number}c", text=answer.consequence),
         )
         for number, answer in enumerate(answers, 1)
     ]
@@ -169,9 +213,16 @@ def _assess(
         shelter=shelter,
         characters=[_member(c) for c in characters],
         events=[
-            RewardedEvent(**dict(_brief(e)), reward=_card(e.reward)) for e in events if e.reward
+            RatedEvent(
+                **dict(_brief(e)),
+                reward=_card(e.reward),
+                consequence=_damage(e.consequence) if e.consequence else None,
+            )
+            for e in events
+            if e.reward
         ],
         modifier_limit=state.settings.modifier_limit,
+        ignored_effect=IGNORED_EFFECT,
     )
     answer = stages.assess_events(tools.provider(), data, tools.instructions.assessment)
     return [EventAssessment.model_validate(e.model_dump()) for e in answer.events]
@@ -187,8 +238,17 @@ def _card(source: Trait | Reward) -> Card:
     return Card(id=source.id, kind=source.kind.value, text=source.text)
 
 
+def _damage(consequence: Consequence) -> Card:
+    return Card(id=consequence.id, kind="damage", text=consequence.text)
+
+
 def _brief(event: Event) -> EventBrief:
-    return EventBrief(id=event.id, title=event.title, description=event.description)
+    return EventBrief(
+        id=event.id,
+        time=describe_time(event.time),
+        title=event.title,
+        description=event.description,
+    )
 
 
 # --- Dice
@@ -221,7 +281,9 @@ def _play_final(state: SessionState, tools: Tools) -> None:
             event=_brief(state.final_event),
             characters=[_member(c) for b in bunkers for c in b.survivors],
             inventory=[_card(item) for b in bunkers for item in b.inventory],
+            consequences=[_damage(harm) for b in bunkers for harm in b.consequences],
             modifier_limit=state.settings.modifier_limit,
+            ignored_effect=IGNORED_EFFECT,
         ),
         tools.instructions.assessment,
     )
@@ -248,12 +310,14 @@ def _story_stage(key: str, label: str, applies: Callable[[SessionState], bool]) 
             shelter=chapter.shelter,
             characters=[_story_character(state, c) for c in chapter.characters],
             inventory=[item.text for item in chapter.inventory],
+            consequences=[harm.text for harm in chapter.consequences],
             events=[_story_event(e, state.length) for e in chapter.events],
             bunker_lost=chapter.lost,
             characters_can_die=state.settings.characters_can_die,
             earlier_chapters=earlier,
             write_epilogue=chapter is chapters[-1],
             words_per_event=_words_per_event(state, chapters),
+            introduction_words=LENGTHS[state.length].introduction_words,
             wishes=state.wishes,
         )
         state.chapters[key] = stages.write_chapter(
@@ -275,12 +339,13 @@ def _story_character(state: SessionState, character: Character) -> StoryCharacte
 
 def _story_event(played: PlayedEvent, length: str) -> StoryEvent:
     result = played.result
+    helps, harms, _ = named_modifiers(result, LENGTHS[length].named_cards)
     story = StoryEvent(
         **dict(_brief(played.event)),
         outcome=result.outcome.value,
         reasons=[
             StoryReason(text=m.reason, effect="helps" if m.value > 0 else "harms")
-            for m in spoken_reasons(result, length)
+            for m in helps + harms
         ],
     )
     if isinstance(result, EventResult):
@@ -288,6 +353,7 @@ def _story_event(played: PlayedEvent, length: str) -> StoryEvent:
         story.died = result.died
         story.reward = result.reward.text if result.reward else None
         story.reward_holder = result.reward_holder
+        story.consequence = result.consequence.text if result.consequence else None
     return story
 
 

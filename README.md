@@ -18,6 +18,17 @@ tested there under emulation. Not tried yet: the speed on a real Raspberry Pi, a
    can be closed. If a stage fails, the page offers to continue from it, with the same dice rolls.
 4. Listen to the MP3 on the page or download it. The text is below it.
 
+## How an event is decided
+
+The LLM rates every card, thing and earlier result that matters for an event; code adds the ratings
+to the base chance and rolls from 1 to 100. An effect of 3 points or less does not count.
+
+- A critical success brings a reward: a thing for the bunker or a skill for one person.
+- A failure costs the bunker a life and leaves lasting damage that makes later events harder. In a
+  critical failure somebody can also die.
+- With the default rules the main bunker survives about 9 of 10 games with a strong team, 2 of 3 with
+  an average one and 1 of 3 with a weak one. The reserve bunker has a harder time.
+
 ## Settings
 
 "Настройки" is for admins only:

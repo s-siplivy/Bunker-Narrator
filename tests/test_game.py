@@ -14,14 +14,17 @@ from app.game.models import (
     BunkerSetup,
     Character,
     CheckResult,
+    Consequence,
     Event,
     EventAssessment,
+    EventTime,
     Gender,
     Modifier,
     Outcome,
     Reward,
     RewardKind,
     SimulationResult,
+    TimeUnit,
     Trait,
     TraitKind,
 )
@@ -84,6 +87,7 @@ def setup(
                 title="Потоп",
                 description="Вода прибывает.",
                 reward=Reward(id=f"{prefix}r{n}", kind=reward, text="насос"),
+                consequence=Consequence(id=f"{prefix}c{n}", text="сырость"),
             )
             for n in range(1, events + 1)
         ],
@@ -108,11 +112,11 @@ def test_settings_defaults() -> None:
     assert GameSettings().model_dump() == {
         "events_per_bunker": 5,
         "lives_per_bunker": 3,
-        "main_base_chance": 60,
-        "reserve_base_chance": 45,
-        "final_base_chance": 50,
-        "modifier_limit": 15,
-        "modifiers_total_limit": 35,
+        "main_base_chance": 50,
+        "reserve_base_chance": 35,
+        "final_base_chance": 45,
+        "modifier_limit": 25,
+        "modifiers_total_limit": 45,
         "lowest_chance": 5,
         "highest_chance": 95,
         "critical_success_max": 5,
@@ -156,32 +160,32 @@ def test_settings_work_with_the_store(tmp_path: Path) -> None:
         (1, Outcome.CRITICAL_SUCCESS),
         (5, Outcome.CRITICAL_SUCCESS),
         (6, Outcome.SUCCESS),
-        (70, Outcome.SUCCESS),
-        (71, Outcome.FAILURE),
+        (60, Outcome.SUCCESS),
+        (61, Outcome.FAILURE),
         (95, Outcome.FAILURE),
         (96, Outcome.CRITICAL_FAILURE),
         (100, Outcome.CRITICAL_FAILURE),
     ],
 )
-def test_outcomes_at_chance_70(roll: int, outcome: Outcome) -> None:
+def test_outcomes_at_chance_60(roll: int, outcome: Outcome) -> None:
     result = play_one(roll, mod("a-job", 10))
-    assert (result.base_chance, result.chance, result.roll) == (60, 70, roll)
+    assert (result.base_chance, result.chance, result.roll) == (50, 60, roll)
     assert result.outcome == outcome
 
 
 def test_one_modifier_is_clamped_before_the_sum() -> None:
     result = play_one(WIN, mod("a-job", 1000), mod("b-job", -5))
-    assert [m.value for m in result.modifiers] == [15, -5]
+    assert [m.value for m in result.modifiers] == [25, -5]
     assert result.modifiers[0].reason == "из-за a-job"
-    assert (result.modifiers_total, result.chance) == (10, 70)
+    assert (result.modifiers_total, result.chance) == (20, 70)
 
 
 def test_one_negative_modifier_is_clamped() -> None:
     result = play_one(WIN, mod("a-job", -1000))
-    assert ([m.value for m in result.modifiers], result.chance) == ([-15], 45)
+    assert ([m.value for m in result.modifiers], result.chance) == ([-25], 25)
 
 
-@pytest.mark.parametrize(("value", "total", "chance"), [(15, 35, 95), (-15, -35, 25)])
+@pytest.mark.parametrize(("value", "total", "chance"), [(15, 45, 95), (-15, -45, 5)])
 def test_sum_of_modifiers_is_clamped(value: int, total: int, chance: int) -> None:
     sources = ("a-job", "a-bag", "b-job", "b-bag")
     result = play_one(WIN, *(mod(source, value) for source in sources))
@@ -198,12 +202,18 @@ def test_unknown_repeated_and_zero_modifiers_do_not_count() -> None:
         WIN, mod("nobody"), mod("a"), mod("a-job", 5), mod("a-job", 9), mod("b-job", 0), mod("r1")
     )
     assert [(m.source_id, m.value) for m in result.modifiers] == [("a-job", 5)]
-    assert result.chance == 65
+    assert result.chance == 55
+
+
+def test_only_effects_above_three_points_count() -> None:
+    values = {"a-job": 3, "a-bag": -3, "b-job": 4, "b-bag": -4}
+    result = play_one(WIN, *(mod(source, value) for source, value in values.items()))
+    assert [m.value for m in result.modifiers] == [4, -4]
 
 
 def test_first_assessment_of_an_event_wins() -> None:
     bunker = setup(assess(1, mod("a-job", 5)), assess(1, mod("a-job", 9)))
-    assert play(bunker, ScriptedRandom(*[WIN] * 5)).events[0].chance == 65
+    assert play(bunker, ScriptedRandom(*[WIN] * 5)).events[0].chance == 55
 
 
 # Course of a bunker
@@ -266,6 +276,26 @@ def test_won_item_counts_only_in_later_events() -> None:
     assert "r1" in [t.id for t in result.inventory]
 
 
+def test_consequence_harms_only_later_events() -> None:
+    rng = ScriptedRandom(FAIL, WIN, CRIT_FAIL, WIN, WIN)
+    harm = [mod("c1", -9), mod("c2", -9), mod("c3", -9)]
+    result = play(setup(*(assess(n, *harm) for n in range(1, 6)), team="abc"), rng)
+    counted = [[m.source_id for m in e.modifiers] for e in result.events]
+    assert counted == [[], ["c1"], ["c1"], ["c1", "c3"], ["c1", "c3"]]
+    happened = [e.consequence.id if e.consequence else None for e in result.events]
+    assert happened == ["c1", None, "c3", None, None]
+    assert [c.id for c in result.consequences] == ["c1", "c3"]
+
+
+def test_consequence_cannot_help() -> None:
+    result = play(setup(assess(2, mod("c1", 9), mod("a-job", 5))), ScriptedRandom(FAIL, *[WIN] * 4))
+    assert [m.source_id for m in result.events[1].modifiers] == ["a-job"]
+    final = play_final(
+        SimulationResult(main=result), [mod("c1", 9)], GameSettings(), ScriptedRandom(WIN)
+    )
+    assert final.modifiers == []
+
+
 def test_critical_success_without_a_reward_gains_nothing() -> None:
     bunker = setup()
     bunker.events[0].reward = None
@@ -286,7 +316,7 @@ def test_skill_goes_to_a_participant_and_dies_with_them() -> None:
     )
     result = play(bunker, rng)
     assert result.events[0].reward_holder == "a"
-    assert result.events[1].chance == 70
+    assert result.events[1].chance == 60
     assert result.events[3].modifiers == []
     assert "r1" not in [t.id for t in result.inventory]
 
@@ -304,7 +334,8 @@ def test_bunker_without_lives_is_lost_with_everything() -> None:
     assert rng.rolls == [WIN]
     assert len(result.events) == 4
     assert (result.lost, result.lives_left) == (True, 0)
-    assert (result.survivors, result.inventory) == ([], [])
+    assert (result.survivors, result.inventory, result.consequences) == ([], [], [])
+    assert result.events[1].consequence and result.events[-1].consequence is None
 
 
 def test_bunker_without_living_characters_is_lost() -> None:
@@ -337,19 +368,19 @@ def both(*rolls: int) -> SimulationResult:
     )
 
 
-FINAL_MODIFIERS = [mod("a-job", 1), mod("a-bag", 2), mod("r1", 3), mod("z-job", 4), mod("zr1", 5)]
+FINAL_MODIFIERS = [mod("a-job", 4), mod("a-bag", 5), mod("r1", 6), mod("z-job", 7), mod("zr1", 8)]
 
 
 def test_reserve_bunker_has_its_own_chance() -> None:
     result = both(WIN, WIN, WIN, WIN)
-    assert result.main.events[0].chance == 60
-    assert result.reserve.events[0].chance == 45
+    assert result.main.events[0].chance == 50
+    assert result.reserve.events[0].chance == 35
 
 
 def test_final_counts_survivors_and_items_of_both_bunkers() -> None:
     result = both(CRIT_WIN, WIN, CRIT_WIN, WIN)
     final = play_final(result, FINAL_MODIFIERS, GameSettings(), ScriptedRandom(65))
-    assert (final.base_chance, final.modifiers_total, final.chance) == (50, 15, 65)
+    assert (final.base_chance, final.modifiers_total, final.chance) == (45, 30, 75)
     assert final.outcome == Outcome.SUCCESS
 
 
@@ -358,6 +389,17 @@ def test_final_ignores_a_lost_bunker() -> None:
     final = play_final(result, FINAL_MODIFIERS, GameSettings(), ScriptedRandom(CRIT_FAIL))
     assert [m.source_id for m in final.modifiers] == ["z-job", "zr1"]
     assert final.outcome == Outcome.CRITICAL_FAILURE
+
+
+def test_final_counts_what_the_failures_left() -> None:
+    result = play(setup(), ScriptedRandom(FAIL, WIN, WIN, WIN, WIN))
+    final = play_final(
+        SimulationResult(main=result),
+        [mod("c1", -10), mod("c2", -10)],
+        GameSettings(),
+        ScriptedRandom(WIN),
+    )
+    assert ([m.source_id for m in final.modifiers], final.chance) == (["c1"], 35)
 
 
 def test_no_final_when_everything_is_lost() -> None:
@@ -369,7 +411,7 @@ def test_empty_reserve_team_is_skipped() -> None:
     rng = ScriptedRandom(*[WIN] * 6)
     result = simulate_bunkers(setup(), reserve, GameSettings(), rng)
     assert result.reserve is None
-    assert play_final(result, [mod("a-job")], GameSettings(), rng).chance == 60
+    assert play_final(result, [mod("a-job")], GameSettings(), rng).chance == 55
 
 
 def test_main_team_is_required() -> None:
@@ -391,6 +433,32 @@ def test_too_few_events_are_rejected(main: int, reserve: int) -> None:
 def test_repeated_ids_are_rejected() -> None:
     with pytest.raises(ValueError, match="twice"):
         simulate_bunkers(setup(), setup(team="z"), GameSettings(), ScriptedRandom())
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later", "expected"),
+    [
+        ((3, "day"), (4, "day"), True),
+        ((3, "day"), (3, "day"), False),
+        ((7, "day"), (2, "week"), True),
+        ((18, "day"), (3, "week"), True),  # days 15 to 21
+        ((21, "day"), (3, "week"), False),
+        ((3, "month"), (100, "day"), True),
+        ((3, "month"), (70, "day"), False),
+        ((40, "day"), (2, "month"), True),
+        ((5, "week"), (2, "month"), True),
+        ((12, "month"), (2, "year"), True),
+        ((1, "year"), (13, "month"), True),
+        ((14, "month"), (2, "year"), True),
+        ((52, "week"), (1, "year"), True),
+        ((52, "week"), (2, "year"), True),
+        ((1, "year"), (12, "month"), False),
+        ((9, "year"), (109, "month"), True),
+    ],
+)
+def test_time_goes_on(earlier: tuple, later: tuple, expected: bool) -> None:
+    first, second = (EventTime(amount=a, unit=TimeUnit(u)) for a, u in (earlier, later))
+    assert second.is_after(first) == expected
 
 
 def test_json_round_trip() -> None:

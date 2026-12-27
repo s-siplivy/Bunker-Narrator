@@ -59,17 +59,56 @@ class Reward(BaseModel):
     text: str
 
 
+class Consequence(BaseModel):
+    """Lasting harm after a failure. Its id is the source id of its modifiers."""
+
+    id: str
+    text: str
+
+
+class TimeUnit(StrEnum):
+    DAY = "day"
+    WEEK = "week"
+    MONTH = "month"
+    YEAR = "year"
+
+
+# In twelfths of a day, so that twelve months are exactly a year; 52 weeks are a little less.
+UNIT_LENGTHS = {
+    TimeUnit.DAY: 12,
+    TimeUnit.WEEK: 7 * 12,
+    TimeUnit.MONTH: 365,
+    TimeUnit.YEAR: 365 * 12,
+}
+
+
+class EventTime(BaseModel):
+    """When an event happens, counted from 1: the third month in the bunker is 3 and MONTH."""
+
+    amount: int
+    unit: TimeUnit
+
+    def is_after(self, other: "EventTime") -> bool:
+        """Whether this day, week, month or year ends later than the other one.
+
+        They may overlap: week 3 is after day 18, because the event can be at the end of the week.
+        """
+        return self.amount * UNIT_LENGTHS[self.unit] > other.amount * UNIT_LENGTHS[other.unit]
+
+
 class Event(BaseModel):
-    """One event. The final event has no reward."""
+    """One event. The final event has no reward and no consequence."""
 
     id: str
     title: str
     description: str
+    time: EventTime | None = None
     reward: Reward | None = None
+    consequence: Consequence | None = None
 
 
 class Modifier(BaseModel):
-    """Effect of one source, a trait or a won reward, on the chance of an event."""
+    """Effect of one source on the chance of an event: a trait, a won reward or a consequence."""
 
     source_id: str
     value: int
@@ -110,13 +149,14 @@ class EventResult(CheckResult):
     died: str | None = None  # character id
     reward: Reward | None = None  # only when it was won
     reward_holder: str | None = None  # character id, only for a skill
+    consequence: Consequence | None = None  # only when it happened
 
 
 class BunkerResult(BaseModel):
     """Course and end of one bunker. Skipped events have no result.
 
     Survivors keep only their personal traits, won skills included; every item is in the inventory.
-    Both lists are empty when the bunker is lost.
+    All three lists are empty when the bunker is lost.
     """
 
     events: list[EventResult]
@@ -124,6 +164,7 @@ class BunkerResult(BaseModel):
     lost: bool
     survivors: list[Character]
     inventory: list[Trait]
+    consequences: list[Consequence] = []
 
 
 class SimulationResult(BaseModel):
