@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,8 @@ from app.speech.errors import SpeechError
 from app.speech.model import open_model, prefetch_model
 from app.speech.recording import CEILING, Item, Line, Pause, record
 from app.speech.silero import SAMPLE_RATE
+from app.speech.stress import VOWELS
+from app.speech.text import prepare
 from app.speech.voices import NARRATOR_VOICE, VOICES, Voice
 from tests.conftest import hum
 
@@ -156,3 +159,40 @@ def test_real_model(tmp_path: Path) -> None:
     with open_silero(Path(directory)) as say:
         audio, _ = record_all([*lines, Pause(0.2)], say, tmp_path / "a.mp3")
     assert np.abs(audio).max() < 1 and len(audio) > 60 * SAMPLE_RATE
+
+
+def test_stress_of_the_real_model() -> None:
+    """The lines that code writes, with the stress they need. Runs like test_real_model."""
+    from app.speech.silero import _load
+
+    directory = os.environ.get("BUNKER_TEST_MODELS")
+    if not directory or not (Path(directory) / model.FILE).exists():
+        pytest.skip("no BUNKER_TEST_MODELS")
+    package = _load(Path(directory), 1).packages[0]
+    package.unpack_q_model()  # as the engine does before its first sentence
+    lines = [
+        "судьб+у к+аждого соб+ытия реш+ает брос+ок от одног+о до ста.",
+        "крит+ический усп+ех. крит+ический пров+ал. в+ыпала един+ица. в+ыпало с+орок.",
+        "основн+ой б+ункер в+ыстоял. рез+ервный б+ункер пот+ерян, а с ним и вся гр+уппа.",
+        "меш+ает лень: м+инус од+иннадцать. все к+арты вм+есте: плюс тр+идцать пять.",
+        "шанс усп+еха: с+орок проц+ентов. н+ужно в+ыбросить от одног+о до сорок+а.",
+        "усп+ех невозм+ожен. усп+ех обесп+ечен. в+ыше шанс быть не м+ожет.",
+        "б+ункер тер+яет посл+еднюю жизнь. ост+алось две ж+изни. погиб+ает хир+ург.",
+        "н+овое ум+ение: м+еткость. ег+о получ+ает п+овар.",
+        "жив+ых не ост+алось. б+ункер пог+иб вм+есте со вс+еми, кто в нём был. игр+а про+играна.",
+        "соб+ытие четв+ёртое. соб+ытие од+иннадцатое. фин+ал. эпил+ог.",
+    ]
+    for line in lines:
+        [text] = prepare(line.replace("+", ""))
+        said = package.accentor(text, put_yo_homo="+е" not in text)
+        # The engine also marks words with one vowel.
+        said = re.sub(r"[а-яё+]+", lambda m: m[0] if _vowels(m[0]) > 1 else _plain(m[0]), said)
+        assert said == line
+
+
+def _vowels(word: str) -> int:
+    return sum(letter in VOWELS for letter in word)
+
+
+def _plain(word: str) -> str:
+    return word.replace("+", "")

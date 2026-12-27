@@ -7,6 +7,7 @@ from app.pipeline.lengths import DEFAULT_LENGTH
 
 NEW_GAME_SECTION = "new_game"
 INSTRUCTIONS_SECTION = "instructions"
+STRESS_SECTION = "stress"
 
 
 class NewGameDefaults(BaseModel):
@@ -22,3 +23,9 @@ class Instructions(BaseModel):
     events: str = ""
     assessment: str = ""  # also for the final assessment
     stories: str = ""
+
+
+class StressSettings(BaseModel):
+    """Words that the voice has to stress as the admin says, as from speech.stress.read_words."""
+
+    words: dict[str, str] = {}

@@ -21,14 +21,22 @@ async function updateProgress() {
     const page = parse(await response.text());
     const fresh = page.getElementById("progress");
     if (!fresh || page.title !== document.title || headline(page) !== headline(document)) {
-      location.reload();
-      return;
+      // Whoever listens to the old recording is not cut off.
+      if (!isListening()) {
+        location.reload();
+        return;
+      }
+    } else if (fresh.innerHTML !== progress.innerHTML) {
+      progress.innerHTML = fresh.innerHTML;
     }
-    if (fresh.innerHTML !== progress.innerHTML) progress.innerHTML = fresh.innerHTML;
   } catch {
     // The phone lost the network; the next try may work.
   }
   setTimeout(updateProgress, 1500);
+}
+
+function isListening() {
+  return [...document.querySelectorAll("audio")].some((audio) => !audio.paused && !audio.error);
 }
 
 function headline(page) {

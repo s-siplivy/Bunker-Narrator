@@ -10,8 +10,8 @@ WEB_DIR = Path(__file__).parent
 
 
 def strip_stress(text: str) -> str:
-    """Remove the "+" that marks a stressed vowel for the speech engine."""
-    return re.sub(r"\+(?=[аеёиоуыэюя])", "", text, flags=re.IGNORECASE)
+    """Remove the "+" that marks a stressed vowel for the speech engine, also a misplaced one."""
+    return re.sub(r"\+(?=[аеёиоуыэюя])|(?<=[а-яё])\+", "", text, flags=re.IGNORECASE)
 
 
 def format_size(size: int) -> str:

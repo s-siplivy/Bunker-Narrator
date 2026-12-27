@@ -59,7 +59,7 @@ class SessionState(BaseModel):
     reserve: Team = Team()
 
     completed: list[str] = []  # names of the finished generation stages
-    error: str = ""  # why the generation stopped, safe to show
+    error: str = ""  # why the last generation or recording failed, safe to show
 
     main_events: list[Event] = []
     reserve_shelter: str = ""
@@ -71,7 +71,7 @@ class SessionState(BaseModel):
     final: CheckResult | None = None
     voices: dict[str, Voice] = {}  # by character id
     chapters: dict[str, ChapterAnswer] = {}  # "main", "reserve" and "final"
-    audio_file: str = ""  # name in the directory of the session
+    audio_file: str = ""  # name in the directory of the session; every recording has its own
 
     def team(self, zone: Zone) -> Team:
         """Return the team of a zone."""

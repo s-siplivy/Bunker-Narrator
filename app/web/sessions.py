@@ -15,10 +15,10 @@ from app.core.settings import load_settings
 from app.core.users import User
 from app.llm.tones import TONES
 from app.pipeline.generation import (
-    AUDIO_FILE,
     is_story_unfinished,
     next_stage,
     planned_stages,
+    voice_again,
 )
 from app.pipeline.lengths import LENGTHS
 from app.pipeline.photos import PhotoError, directory_lock, store_photo
@@ -116,11 +116,13 @@ def session_page(
         context |= {"stage": next_stage(state), "is_story_unfinished": is_story_unfinished(state)}
         context |= {"tones": TONES, "lengths": LENGTHS, "max_wishes": forms.MAX_WISHES}
         return _page(request, user, "failed.html", context)
-    if session.status == Status.DONE:
+    progress = request.app.state.worker.progress(session_id)
+    # With a recording the game was complete before; it stays readable while a new one is made.
+    if session.status == Status.DONE or state.audio_file:
         context |= {"chapters": describe_game(state), "zones": ZONE_LABELS}
+        context |= {"recording": session.status != Status.DONE, "progress": progress}
         return _page(request, user, "result.html", context)
-    steps = _steps(session, state, request.app.state.worker.progress(session_id))
-    context |= {"steps": steps}
+    context |= {"steps": _steps(session, state, progress)}
     return _page(request, user, "progress.html", context)
 
 
@@ -202,6 +204,17 @@ def retry(
     return _to_session(session_id)
 
 
+@router.post("/sessions/{session_id}/voice")
+def record_again(request: Request, user: CurrentUser, session_id: Id) -> Response:
+    """Make a new MP3 of a finished game, without the LLM. The old one stays until then."""
+    session = _find(request, user, session_id)
+    if session.status == Status.DONE:
+        state = load_state(session)
+        voice_again(state)
+        _save(request, session, Status.GENERATING, state)
+    return _to_session(session_id)
+
+
 @router.post("/sessions/{session_id}/edit")
 def edit_again(request: Request, user: CurrentUser, session_id: Id) -> Response:
     """Go back from a failed generation to the review page, as long as no dice were rolled."""
@@ -239,11 +252,11 @@ def photo(request: Request, user: CurrentUser, session_id: Id, name: str) -> Res
     )
 
 
-@router.get(f"/sessions/{{session_id}}/{AUDIO_FILE}")
-def audio(request: Request, user: CurrentUser, session_id: Id) -> Response:
+@router.get("/sessions/{session_id}/{name}.mp3")
+def audio(request: Request, user: CurrentUser, session_id: Id, name: str) -> Response:
     """Serve the MP3 to those who may see the session. Players ask for it in ranges."""
     state = load_state(_find(request, user, session_id))
-    if not state.audio_file:
+    if state.audio_file != f"{name}.mp3":
         raise HTTPException(404)
     return FileResponse(
         _config(request).session_dir(session_id) / state.audio_file,
@@ -257,7 +270,7 @@ def audio(request: Request, user: CurrentUser, session_id: Id) -> Response:
 def _add_photos(
     request: Request,
     user: User,
-    session_id: int,
+    session_id: Id,
     state: SessionState,
     uploads: dict[Zone, list[UploadFile]],
 ) -> None:
@@ -297,7 +310,7 @@ def _new_state(request: Request) -> SessionState:
     return SessionState(length=defaults.length, settings=defaults.settings)
 
 
-def _find(request: Request, user: User, session_id: int) -> Session:
+def _find(request: Request, user: User, session_id: Id) -> Session:
     with db.connect(_config(request).db_path) as conn:
         session = sessions.get_session(conn, session_id, user)
     if session is None:
@@ -313,7 +326,7 @@ def _save(request: Request, session: Session, status: Status, state: SessionStat
     return saved
 
 
-def _to_session(session_id: int, query: str = "") -> Response:
+def _to_session(session_id: Id, query: str = "") -> Response:
     return RedirectResponse(f"/sessions/{session_id}{query}", status_code=303)
 
 

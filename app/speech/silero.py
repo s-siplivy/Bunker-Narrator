@@ -36,7 +36,12 @@ def open_silero(directory: Path, threads: int = THREADS) -> Iterator[Say]:
     def say(text: str, voice: Voice) -> np.ndarray:
         prosody = f'<prosody rate="{voice.rate}" pitch="{voice.pitch}">{escape(text)}</prosody>'
         audio = loaded[0].apply_tts(
-            ssml_text=f"<speak>{prosody}</speak>", speaker=voice.speaker, sample_rate=SAMPLE_RATE
+            ssml_text=f"<speak>{prosody}</speak>",
+            speaker=voice.speaker,
+            sample_rate=SAMPLE_RATE,
+            # Otherwise it turns the marked "см+ел" into "см+ёл". Without such a mark it is left on:
+            # it finds "ё" in a text that was written without it.
+            put_yo_homo="+е" not in text,
         )
         return audio.numpy()
 

@@ -36,6 +36,9 @@ to the base chance and rolls from 1 to 100. An effect of 3 points or less does n
 - LLM service, models and keys, and the cache of recognised photos.
 - Extra instructions for events, assessment and stories. Every stage uses those that are saved when it
   starts, so they also reach a game that is already running.
+- "Ударения": words that the voice stresses wrongly, one per line, with "+" before the stressed vowel
+  ("кл+апан"). They count from the next recording on. "Озвучить заново" on the page of a finished
+  game makes a new MP3 with them, without the LLM. The old one stays until the new one is ready.
 - "Правила игры", the defaults of a new game: length and rules. Existing games keep their own values.
 - Users. The games of a deleted user go to the admin who deletes the account. Nobody can delete their
   own account, so an admin always remains.
@@ -50,6 +53,10 @@ The speech engine is [Silero](https://github.com/snakers4/silero-models), model 
 allows non-commercial use only. The model (148 MB) is not part of the image: the app downloads it into
 `models/` of the data directory on the first start and checks its SHA-256 every time before it loads
 it. Without internet everything but the MP3 works, and the MP3 can be made later from the page.
+
+Word stress comes from four places, the first one wins: the list under "Ударения", "+" in the text
+(the LLM marks words whose stress depends on the meaning), the words that Silero is known to get wrong
+(`app/speech/stress.py`), and Silero itself. So words with two valid stresses do not belong on the list. Some words with several meanings can still be read wrong.
 
 Making an MP3 takes up to about 850 MB of memory for the whole app; afterwards the model is unloaded.
 To measure speed and memory, see "First run on the Raspberry Pi"; locally:

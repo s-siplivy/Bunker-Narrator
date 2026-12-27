@@ -32,9 +32,14 @@ class Config:
         """Voice models, downloaded by the app."""
         return self.data_dir / "models"
 
+    @property
+    def sessions_dir(self) -> Path:
+        """One directory for each game session."""
+        return self.data_dir / "sessions"
+
     def session_dir(self, session_id: int) -> Path:
         """Files of one game session."""
-        return self.data_dir / "sessions" / str(session_id)
+        return self.sessions_dir / str(session_id)
 
 
 def load_config() -> Config:
