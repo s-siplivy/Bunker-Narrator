@@ -27,6 +27,7 @@ from app.pipeline.settings import NEW_GAME_SECTION, NewGameDefaults
 from app.pipeline.state import SessionState, Zone, ZonePhotos, load_state
 from app.web import forms
 from app.web.auth import CurrentUser
+from app.web.errors import Id
 from app.web.forms import ZONE_LABELS, UploadForm
 from app.web.result import describe_game
 from app.web.templating import templates
@@ -98,7 +99,7 @@ def create(request: Request, user: CurrentUser, form: UploadForm) -> Response:
 
 @router.get("/sessions/{session_id}")
 def session_page(
-    request: Request, user: CurrentUser, session_id: int, saved: bool = False
+    request: Request, user: CurrentUser, session_id: Id, saved: bool = False
 ) -> Response:
     """Show the page that fits the status."""
     session = _find(request, user, session_id)
@@ -119,7 +120,7 @@ def session_page(
 
 
 @router.post("/sessions/{session_id}/review", max_body_size=forms.MAX_UPLOAD_BYTES)
-def review(request: Request, user: CurrentUser, session_id: int, form: UploadForm) -> Response:
+def review(request: Request, user: CurrentUser, session_id: Id, form: UploadForm) -> Response:
     """Save the edits, then do what the pressed button says.
 
     Buttons: save, confirm, recognize.<zone> for new photos, refresh.<zone> for the same photos.
@@ -180,7 +181,7 @@ def review(request: Request, user: CurrentUser, session_id: int, form: UploadFor
 def retry(
     request: Request,
     user: CurrentUser,
-    session_id: int,
+    session_id: Id,
     tone: FormText = "",
     length: FormText = "",
     wishes: FormText = "",
@@ -197,7 +198,7 @@ def retry(
 
 
 @router.post("/sessions/{session_id}/edit")
-def edit_again(request: Request, user: CurrentUser, session_id: int) -> Response:
+def edit_again(request: Request, user: CurrentUser, session_id: Id) -> Response:
     """Go back from a failed generation to the review page, as long as no dice were rolled."""
     session = _find(request, user, session_id)
     state = load_state(session)
@@ -209,7 +210,7 @@ def edit_again(request: Request, user: CurrentUser, session_id: int) -> Response
 
 @router.post("/sessions/{session_id}/delete")
 def delete(
-    request: Request, user: CurrentUser, session_id: int, from_history: FormText = ""
+    request: Request, user: CurrentUser, session_id: Id, from_history: FormText = ""
 ) -> Response:
     """Delete a session with its files, whatever its status is."""
     session = _find(request, user, session_id)
@@ -220,7 +221,7 @@ def delete(
 
 
 @router.get("/sessions/{session_id}/photos/{name}")
-def photo(request: Request, user: CurrentUser, session_id: int, name: str) -> Response:
+def photo(request: Request, user: CurrentUser, session_id: Id, name: str) -> Response:
     """Serve a photo to those who may see the session."""
     session = _find(request, user, session_id)
     # Only names from the state, so the path cannot lead anywhere else.
@@ -234,7 +235,7 @@ def photo(request: Request, user: CurrentUser, session_id: int, name: str) -> Re
 
 
 @router.get(f"/sessions/{{session_id}}/{AUDIO_FILE}")
-def audio(request: Request, user: CurrentUser, session_id: int) -> Response:
+def audio(request: Request, user: CurrentUser, session_id: Id) -> Response:
     """Serve the MP3 to those who may see the session. Players ask for it in ranges."""
     state = load_state(_find(request, user, session_id))
     if not state.audio_file:

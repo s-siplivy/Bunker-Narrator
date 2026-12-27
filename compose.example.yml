@@ -9,6 +9,11 @@ services:
     volumes:
       - bunker-data:/data
     restart: unless-stopped
+    # The app is an ordinary user and listens on a high port, so it needs no privileges.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # Time to finish a stop: 3 seconds for open downloads, 12 for the worker and some reserve. The
     # default of Docker is not the same everywhere.
     stop_grace_period: 20s

@@ -70,9 +70,10 @@ def get_user(conn: sqlite3.Connection, user_id: int) -> User | None:
 def check_login(conn: sqlite3.Connection, name: str, password: str) -> User | None:
     """Return the user when the name and the password match."""
     row = conn.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
-    if row is None or not verify_password(password, row["password_hash"]):
+    if row is None:
+        hash_password(password)  # takes as long as a check, so the time does not reveal names
         return None
-    return _to_user(row)
+    return _to_user(row) if verify_password(password, row["password_hash"]) else None
 
 
 def set_password(conn: sqlite3.Connection, name: str, password: str) -> bool:

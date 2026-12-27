@@ -75,15 +75,22 @@ def redirect_to_login(request: Request, exc: Exception) -> Response:
     return RedirectResponse("/login", status_code=303)
 
 
-def reject_cross_site(request: Request) -> None:
+async def reject_cross_site(request: Request) -> None:
     """Refuse state-changing requests that another site or another port sent.
 
     Browsers always add Origin to such requests. SameSite alone does not tell ports apart.
+    Async, because it is too short to be worth a thread.
     """
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return
     origin = request.headers.get("origin")
-    if origin is not None and urlsplit(origin).netloc != request.headers.get("host"):
+    if origin is None:
+        return
+    try:
+        is_same = urlsplit(origin).netloc == request.headers.get("host")
+    except ValueError:  # such as "http://["
+        is_same = False
+    if not is_same:
         raise HTTPException(403, "Cross-site request")
 
 

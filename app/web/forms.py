@@ -18,7 +18,8 @@ from app.web.auth import CurrentUser
 MAX_UPLOAD_BYTES = 300_000_000  # one request
 MAX_PHOTO_BYTES = 40_000_000
 MAX_PHOTOS = 30  # per zone
-MAX_PEOPLE = 30
+MAX_PEOPLE = 30  # per team
+MAX_CARDS = 30  # per person
 MAX_WISHES = 2000
 MAX_LONG_TEXT = 5000
 MAX_CARD_TEXT = 1000
@@ -153,7 +154,15 @@ def read_review(state: SessionState, form: FormData) -> list[str]:
     state.catastrophe = read_text(form, "catastrophe", MAX_LONG_TEXT)
     state.shelter = read_text(form, "shelter", MAX_LONG_TEXT)
     for zone in TEAM_ZONES:
-        state.team(zone).characters = make_characters(zone, _read_people(form, zone))
+        people = _read_people(form, zone)
+        state.team(zone).characters = make_characters(zone, people)
+        if len(people) > MAX_PEOPLE:
+            errors.append(f"{ZONE_LABELS[zone]}: не больше {MAX_PEOPLE} человек.")
+        errors += [
+            f"{ZONE_LABELS[zone]}, {name or 'человек без подписи'}: не больше {MAX_CARDS} карт."
+            for name, _, cards in people
+            if len(cards) > MAX_CARDS
+        ]
     # Nothing to complain about once the cards are there, read or typed.
     if state.catastrophe and state.shelter:
         state.photos[Zone.SCENARIO].error = ""

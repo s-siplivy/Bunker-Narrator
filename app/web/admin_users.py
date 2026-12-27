@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse
 
 from app.core import db, users
 from app.web.auth import AdminUser, set_login_cookie
+from app.web.errors import Id
 from app.web.forms import MAX_NAME
 from app.web.login import password_problem
 from app.web.templating import templates
@@ -53,7 +54,7 @@ def add(
 def change_password(
     request: Request,
     user: AdminUser,
-    user_id: int,
+    user_id: Id,
     password: FormText = "",
     repeat: FormText = "",
 ) -> Response:
@@ -74,7 +75,7 @@ def change_password(
 
 
 @router.post("/{user_id}/delete")
-def delete(request: Request, user: AdminUser, user_id: int) -> Response:
+def delete(request: Request, user: AdminUser, user_id: Id) -> Response:
     """Delete another user; the sessions go to the admin who does it."""
     if user_id == user.id:
         return _users_page(request, user, error="Себя удалить нельзя.")

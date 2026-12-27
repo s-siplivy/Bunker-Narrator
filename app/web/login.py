@@ -1,15 +1,39 @@
 """First start, login and logout."""
 
+import logging
+from collections.abc import AsyncIterator
+from threading import BoundedSemaphore
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 
 from app.core import db, users
 from app.web.auth import clear_login_cookie, current_user, set_login_cookie
 from app.web.templating import templates
 
+log = logging.getLogger(__name__)
 router = APIRouter()
+
+# Hashing is slow and takes 32 MB on purpose, and anybody on the network can ask for it.
+password_checks = BoundedSemaphore(2)
+
+
+async def _take_password_check() -> AsyncIterator[None]:
+    """Let a request hash passwords, or refuse at once when too many others do.
+
+    Async, so that refused requests never wait for a thread.
+    """
+    if not password_checks.acquire(blocking=False):
+        raise HTTPException(429, "Слишком много входов сразу. Попробуйте через несколько секунд.")
+    try:
+        yield
+    finally:
+        password_checks.release()
+
+
+# Released before the answer is sent, so that a slow client cannot hold the place.
+HASHES_PASSWORD = [Depends(_take_password_check, scope="function")]
 
 # Optional, so that an empty field shows our message and not a validation error in JSON.
 FormText = Annotated[str, Form()]
@@ -23,7 +47,7 @@ def setup_page(request: Request) -> Response:
     return _setup_form(request)
 
 
-@router.post("/setup")
+@router.post("/setup", dependencies=HASHES_PASSWORD)
 def setup(
     request: Request, name: FormText = "", password: FormText = "", repeat: FormText = ""
 ) -> Response:
@@ -52,13 +76,15 @@ def login_page(request: Request) -> Response:
     return templates.TemplateResponse(request, "login.html")
 
 
-@router.post("/login")
+@router.post("/login", dependencies=HASHES_PASSWORD)
 def login(request: Request, name: FormText = "", password: FormText = "") -> Response:
     """Check the password and set the login cookie."""
     name = name.strip()
     with db.connect(request.app.state.config.db_path) as conn:
         user = users.check_login(conn, name, password)
     if user is None:
+        # Without the name: people sometimes type the password there.
+        log.warning("failed login from %s", request.client.host if request.client else "unknown")
         context = {"name": name, "error": "Неверное имя или пароль."}
         return templates.TemplateResponse(request, "login.html", context, status_code=401)
     response = RedirectResponse("/", status_code=303)
