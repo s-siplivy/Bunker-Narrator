@@ -47,7 +47,7 @@ class NetworkError(LlmError):
 
 
 class TooSlowError(LlmError):
-    message = "Модель не успела ответить вовремя. Попробуйте ещё раз или уменьшите число событий."
+    message = "Модель не успела ответить вовремя. Попробуйте ещё раз или смените модель."
 
 
 class RefusedError(LlmError):
@@ -55,7 +55,7 @@ class RefusedError(LlmError):
 
 
 class CutOffError(LlmError):
-    message = "Ответ модели оборвался: он слишком длинный. Уменьшите число событий или длину."
+    message = "Ответ модели оборвался: он слишком длинный. Попробуйте ещё раз или смените модель."
 
 
 class InvalidAnswerError(LlmError):

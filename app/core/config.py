@@ -27,6 +27,10 @@ class Config:
         """Generated secret, used when BUNKER_SECRET_KEY is not set."""
         return self.data_dir / "secret.key"
 
+    def session_dir(self, session_id: int) -> Path:
+        """Files of one game session."""
+        return self.data_dir / "sessions" / str(session_id)
+
 
 def load_config() -> Config:
     """Read the configuration. The real environment wins over .env; empty means not set."""

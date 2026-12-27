@@ -1,14 +1,30 @@
 """Web application entry point: uvicorn --factory app.main:create_app."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
 
 from app.core.config import load_config
 from app.core.db import init_db
 from app.core.security import load_secret
+from app.pipeline.worker import Worker
 from app.web import admin, login, sessions
 from app.web.auth import LoginRequired, redirect_to_login, reject_cross_site
+from app.web.errors import show_error
 from app.web.templating import WEB_DIR
+
+MAX_FORM_BYTES = 1_000_000  # routes that take photos have their own limit
+
+
+@asynccontextmanager
+async def _run_worker(app: FastAPI) -> AsyncIterator[None]:
+    app.state.worker.start()
+    yield
+    app.state.worker.stop()
 
 
 def create_app() -> FastAPI:
@@ -23,10 +39,16 @@ def create_app() -> FastAPI:
         title="BunkerManager",
         dependencies=[Depends(reject_cross_site)],
         openapi_url=None,  # also turns off the public /docs pages
+        max_body_size=MAX_FORM_BYTES,
+        lifespan=_run_worker,
     )
     app.state.config = config
     app.state.secret = load_secret(config)
+    app.state.worker = Worker(config, app.state.secret)
     app.add_exception_handler(LoginRequired, redirect_to_login)
+    app.add_exception_handler(HTTPException, show_error)
+    app.add_exception_handler(RequestValidationError, show_error)
+    app.add_exception_handler(Exception, show_error)
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     app.include_router(login.router)
     app.include_router(sessions.router)

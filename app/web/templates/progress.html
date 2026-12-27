@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Игра {{ session.id }}{% endblock %}
+{% block head %}<noscript><meta http-equiv="refresh" content="5"></noscript>{% endblock %}
+{% block content %}
+<h1>{{ "Готовлю историю" if session.status == "generating" else "Читаю карточки" }}</h1>
+<section class="card" id="progress" aria-live="polite">
+  <ol class="steps">
+    {% for step in steps %}
+    <li class="{{ step.state }}" {% if step.state == "now" %}aria-current="step"{% endif %}>{{ step.label }}{% if step.state == "now" %}…{% endif %}</li>
+    {% endfor %}
+  </ol>
+</section>
+<p class="muted">Это может занять несколько минут. Страницу можно закрыть: работа продолжится, а игра останется в <a href="/">списке</a>.</p>
+{% endblock %}

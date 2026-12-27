@@ -206,6 +206,7 @@ class ChapterInput(BaseModel):
     catastrophe: str
     shelter: str
     characters: list[StoryCharacter]
+    inventory: list[str] = []  # what the survivors own together; only for the final
     events: list[StoryEvent]  # only those that were played
     bunker_lost: bool = False
     earlier_chapters: list[str] = []  # summaries

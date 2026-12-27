@@ -37,6 +37,7 @@ $tone
 
 ## Characters
 
+- `inventory`, if not empty, lists the things that the whole group still has.
 - `participants` are the people who deal with the event. If the list is empty, everybody does.
 - Call people by their `name` and put it into the right grammatical case. Do not invent other names.
 - `gender` decides pronouns, verb endings and adjectives, also when the noun of the profession has

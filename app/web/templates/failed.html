@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% import "_forms.html" as parts %}
+{% block title %}Ошибка{% endblock %}
+{% block content %}
+<h1>История остановилась</h1>
+<div class="error" role="alert">
+  <p>{{ state.error }}</p>
+</div>
+<p>{% if stage %}Этап: «{{ stage.label }}». {% endif %}Всё, что готово до него, сохранено{% if not state.can_return_to_review %}, броски кубика тоже{% endif %}.</p>
+<form class="card" method="post" action="/sessions/{{ session.id }}/retry">
+  {{ parts.story_options(state, tones, max_wishes) }}
+  <button>Продолжить с этого этапа</button>
+</form>
+{% if state.can_return_to_review %}
+<form class="card" method="post" action="/sessions/{{ session.id }}/edit">
+  <p class="muted">Кубик ещё не брошен, поэтому можно изменить карточки и настройки. События придумаются заново.</p>
+  <button class="secondary">Вернуться к карточкам</button>
+</form>
+{% endif %}
+{% endblock %}

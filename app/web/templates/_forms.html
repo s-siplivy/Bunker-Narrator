@@ -1,0 +1,99 @@
+{# Parts of the forms of a session. #}
+
+{% macro errors(errors) %}
+{% if errors %}
+<div class="error" role="alert">
+  {% for error in errors %}<p>{{ error }}</p>{% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro story_options(state, tones, max_wishes) %}
+<label>Тон истории
+  <select name="tone">
+    {% for key, tone in tones.items() %}
+    <option value="{{ key }}" {{ "selected" if key == state.tone }}>{{ tone.label }}</option>
+    {% endfor %}
+  </select>
+</label>
+<label>Пожелания
+  <textarea name="wishes" rows="3" maxlength="{{ max_wishes }}" placeholder="Необязательно. Можно надиктовать с клавиатуры телефона.">{{ state.wishes }}</textarea>
+</label>
+{% endmacro %}
+
+{% macro game_settings(labels, ranges, values) %}
+<details>
+  <summary>Настройки игры</summary>
+  <div class="settings">
+    {% for name, label in labels.items() %}
+    <label>{{ label }}
+      <input name="setting.{{ name }}" type="number" inputmode="numeric" min="{{ ranges[name][0] }}" max="{{ ranges[name][1] }}" value="{{ values[name] }}">
+    </label>
+    {% endfor %}
+    <label>Персонажи могут погибнуть
+      <select name="setting.characters_can_die">
+        <option value="yes">Да</option>
+        <option value="no" {{ "selected" if values.characters_can_die == "no" }}>Нет</option>
+      </select>
+    </label>
+  </div>
+</details>
+{% endmacro %}
+
+{% macro photo_input(zone, label, max_photos) %}
+<div class="photo-input" data-photos data-max="{{ max_photos }}">
+  <label><span>{{ label }}</span>
+    <input name="{{ zone }}.photos" type="file" accept="image/*" multiple>
+  </label>
+  <ul class="thumbs" hidden></ul>
+</div>
+{% endmacro %}
+
+{% macro people_count(zone, team, max_people) %}
+<label>Сколько человек
+  <input name="{{ zone }}.people_count" type="number" inputmode="numeric" min="1" max="{{ max_people }}" value="{{ team.people_count or '' }}" placeholder="Необязательно">
+</label>
+{% endmacro %}
+
+{% macro card_row(prefix, index, card, max_text) %}
+<li class="card-row" data-removable>
+  <textarea name="{{ prefix }}.card.{{ index }}.text" rows="1" maxlength="{{ max_text }}" aria-label="Текст карты">{{ card.text if card }}</textarea>
+  <label class="check"><input name="{{ prefix }}.card.{{ index }}.item" type="checkbox" value="1" {{ "checked" if card and card.kind == "item" }}> вещь</label>
+  <button type="button" class="remove" data-remove aria-label="Убрать карту">×</button>
+</li>
+{% endmacro %}
+
+{% macro person(zone, index, character, limits) %}
+{% set prefix = zone ~ "." ~ index %}
+<fieldset class="person" data-removable>
+  <div class="person-head">
+    <label>Имя
+      <input name="{{ prefix }}.name" value="{{ character.name if character }}" maxlength="{{ limits.MAX_NAME }}" autocomplete="off">
+    </label>
+    <button type="button" class="remove" data-remove aria-label="Убрать человека">×</button>
+    <label>Пол
+      <select name="{{ prefix }}.gender">
+        {% for value, label in (("unknown", "не указан"), ("male", "мужской"), ("female", "женский")) %}
+        <option value="{{ value }}" {{ "selected" if character and character.gender == value }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <ul class="cards">
+    {% for card in (character.traits if character else [none]) %}
+    {{ card_row(prefix, loop.index, card, limits.MAX_CARD_TEXT) }}
+    {% endfor %}
+  </ul>
+  <button type="button" class="secondary small" data-add="card" data-prefix="{{ prefix }}">+ Карта</button>
+</fieldset>
+{% endmacro %}
+
+{% macro photo_strip(session, files) %}
+{% if files %}
+<ul class="thumbs">
+  {% for name in files %}
+  <li><a href="/sessions/{{ session.id }}/photos/{{ name }}" target="_blank"><img src="/sessions/{{ session.id }}/photos/{{ name }}" alt="Фото {{ loop.index }}" loading="lazy"></a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endmacro %}

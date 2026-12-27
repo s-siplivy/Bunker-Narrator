@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "_forms.html" as parts %}
+{% block title %}Игра {{ session.id }}{% endblock %}
+{% macro lines(lines) %}
+{% for line in lines %}
+{% if line.speaker %}
+<p class="speech"><b>{{ line.speaker }}</b> {{ line.text | plain }}</p>
+{% else %}
+<p>{{ line.text | plain }}</p>
+{% endif %}
+{% endfor %}
+{% endmacro %}
+{% block content %}
+<h1>Игра {{ session.id }}</h1>
+<details class="card">
+  <summary>Катастрофа, бункер и команды</summary>
+  <h3>Катастрофа</h3>
+  <p class="pre">{{ state.catastrophe }}</p>
+  <h3>Бункер</h3>
+  <p class="pre">{{ state.shelter }}</p>
+  {% for zone, label in zones.items() if zone != "scenario" and state.team(zone).characters %}
+  <h3>{{ label }}</h3>
+  {% for character in state.team(zone).characters %}
+  <p><b>{{ character.name }}</b></p>
+  <ul>{% for card in character.traits %}<li>{{ card.text }}</li>{% endfor %}</ul>
+  {% endfor %}
+  {% endfor %}
+</details>
+{% for chapter in chapters %}
+<section class="chapter">
+  <h2>{{ chapter.title }}</h2>
+  {% if chapter.shelter %}<p class="muted">{{ chapter.shelter | plain }}</p>{% endif %}
+  {% for event in chapter.events %}
+  <article class="card">
+    <h3>{{ event.title | plain }}</h3>
+    <p>{{ event.description | plain }}</p>
+    <div class="check-result">
+      <p>Шанс успеха <b>{{ event.result.chance }}%</b> <span class="muted">(база {{ event.result.base_chance }}%, карты {{ "%+d" | format(event.result.modifiers_total) }}
+        {%- if event.result.base_chance + event.result.modifiers_total != event.result.chance %}, предел {{ event.result.chance }}%{% endif %})</span></p>
+      {% if event.result.modifiers %}
+      <ul>
+        {% for modifier in event.result.modifiers %}
+        <li><b>{{ "%+d" | format(modifier.value) }}</b> {{ modifier.reason | plain }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <p>Выпало <b>{{ event.result.roll }}</b> <span class="badge {{ event.result.outcome }}">{{ event.outcome }}</span></p>
+    </div>
+    {{ lines(event.lines) }}
+    {% if event.changes %}
+    <ul class="changes">{% for change in event.changes %}<li>{{ change | plain }}</li>{% endfor %}</ul>
+    {% endif %}
+  </article>
+  {% endfor %}
+  {% if chapter.ending %}<p class="ending">{{ chapter.ending }}</p>{% endif %}
+  {% if chapter.epilogue %}
+  <article class="card">
+    <h3>Эпилог</h3>
+    {{ lines(chapter.epilogue) }}
+  </article>
+  {% endif %}
+</section>
+{% endfor %}
+<section class="card">
+  <h2>Фото</h2>
+  {% for zone, label in zones.items() if state.photos[zone].files %}
+  <h3>{{ label }}</h3>
+  {{ parts.photo_strip(session, state.photos[zone].files) }}
+  {% endfor %}
+</section>
+{% endblock %}

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core import config
+from app.core import config, security
 from app.main import create_app
 
 
@@ -16,6 +16,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setenv("BUNKER_DATA_DIR", str(path))
     monkeypatch.delenv("BUNKER_SECRET_KEY", raising=False)
+    monkeypatch.setattr(security, "SCRYPT_N", 16)  # hashing is slow on purpose
     return path
 
 

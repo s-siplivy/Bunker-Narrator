@@ -2,9 +2,23 @@
 {% block title %}Сессии{% endblock %}
 {% block content %}
 <h1>Сессии</h1>
-{% for session in sessions %}
-<p class="card">Сессия {{ session.id }} <span class="muted">{{ session.created_at[:10] }}</span></p>
+<p><a class="button" href="/sessions/new">Новая игра</a></p>
+{% if sessions %}
+<ul class="sessions">
+  {% for session in sessions %}
+  <li>
+    <a class="card" href="/sessions/{{ session.id }}">
+      <strong>Игра {{ session.id }}</strong>
+      <span class="badge {{ session.status }}">{{ labels[session.status] }}</span>
+      <span class="muted">
+        <time datetime="{{ session.created_at | replace(' ', 'T') }}Z">{{ session.created_at[:10] }}</time>
+        {%- if session.user_id != user.id %} · {{ session.author }}{% endif %}
+      </span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
 {% else %}
 <p class="card muted">Пока нет ни одной сессии.</p>
-{% endfor %}
+{% endif %}
 {% endblock %}

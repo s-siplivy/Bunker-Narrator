@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "_forms.html" as parts %}
+{% block title %}Проверка карточек{% endblock %}
+{% block content %}
+<h1>Проверьте карточки</h1>
+{{ parts.errors(errors) }}
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+<p class="muted">Исправьте всё, что прочиталось неверно. После начала игры карточки уже не изменить.</p>
+{% if repeated_names %}
+<p class="notice">Одинаковые имена: {{ repeated_names | join(", ") }}. Лучше сделать их разными, чтобы не запутаться в истории.</p>
+{% endif %}
+<form method="post" action="/sessions/{{ session.id }}/review" enctype="multipart/form-data" autocomplete="off" data-upload data-max-bytes="{{ limits.MAX_UPLOAD_BYTES }}">
+  {# The first button of a form is the one that the Enter key presses. #}
+  <button name="action" value="save" class="visually-hidden" tabindex="-1" aria-hidden="true">Сохранить</button>
+  <input type="hidden" name="revision" value="{{ session.revision }}">
+  {% for zone, label in zones.items() %}
+  {% set photos = state.photos[zone] %}
+  <section class="card">
+    <h2>{{ label }}</h2>
+    {% if photos.error %}<p class="error">{{ photos.error }}</p>{% endif %}
+    {{ parts.photo_strip(session, photos.files) }}
+    {% if zone == "scenario" %}
+    <label>Катастрофа
+      <textarea name="catastrophe" rows="4" maxlength="{{ limits.MAX_LONG_TEXT }}">{{ state.catastrophe }}</textarea>
+    </label>
+    <label>Бункер
+      <textarea name="shelter" rows="4" maxlength="{{ limits.MAX_LONG_TEXT }}">{{ state.shelter }}</textarea>
+    </label>
+    {% else %}
+    <p class="muted">«Вещь» остаётся в бункере, даже если её хозяин погиб.</p>
+    <div class="people">
+      {% for character in state.team(zone).characters %}
+      {{ parts.person(zone, loop.index, character, limits) }}
+      {% endfor %}
+    </div>
+    <button type="button" class="secondary" data-add="person" data-zone="{{ zone }}">+ Человек</button>
+    {% endif %}
+    <details {{ "open" if photos.error or not photos.files }}>
+      <summary>{{ "Другие фото или новое распознавание" if photos.files else "Добавить фото" }}</summary>
+      <div class="again">
+        {% if photos.files %}<p class="muted">Распознавание заменит только эту часть. Остальные правки сохранятся.</p>{% endif %}
+        {% if zone != "scenario" %}{{ parts.people_count(zone, state.team(zone), limits.MAX_PEOPLE) }}{% endif %}
+        {{ parts.photo_input(zone, "Выбрать новые фото", limits.MAX_PHOTOS) }}
+        <button name="action" value="recognize.{{ zone }}" class="secondary">Распознать новые фото</button>
+        {% if photos.files %}
+        <button name="action" value="refresh.{{ zone }}" class="secondary">Распознать прежние фото ещё раз</button>
+        {% endif %}
+      </div>
+    </details>
+  </section>
+  {% endfor %}
+  <section class="card">
+    <h2>История</h2>
+    {{ parts.story_options(state, tones, limits.MAX_WISHES) }}
+    {{ parts.game_settings(setting_labels, setting_limits, setting_values) }}
+  </section>
+  <div class="actions">
+    <button name="action" value="save" class="secondary">Сохранить</button>
+    <button name="action" value="confirm">Всё верно, начать</button>
+  </div>
+  <p class="form-message" role="alert" hidden></p>
+</form>
+<template id="new-person">{{ parts.person("__zone__", "__person__", none, limits) }}</template>
+<template id="new-card">{{ parts.card_row("__prefix__", "__card__", none, limits.MAX_CARD_TEXT) }}</template>
+{% endblock %}

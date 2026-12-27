@@ -1,0 +1,534 @@
+"""A game in the browser: photos, review, generation, errors, restarts and access rights."""
+
+import json
+import re
+from io import BytesIO
+from random import Random
+from threading import Event
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.core import db
+from app.core.config import load_config
+from app.core.security import hash_password
+from app.core.sessions import Status, save_session
+from app.llm.demo import DemoProvider
+from app.llm.errors import UnavailableError
+from app.llm.schemas import AssessmentInput, ChapterInput, FinalAssessmentInput, TeamAnswer
+from app.main import create_app
+from app.pipeline.photos import store_photo
+from app.pipeline.state import SessionState
+from app.pipeline.worker import Worker
+
+PASSWORD = "correct horse"
+
+
+def picture(color: str = "white", size: tuple[int, int] = (60, 40)) -> bytes:
+    """A small JPEG."""
+    buffer = BytesIO()
+    Image.new("RGB", size, color).save(buffer, "JPEG")
+    return buffer.getvalue()
+
+
+def files(**zones: int) -> list[tuple[str, tuple[str, bytes, str]]]:
+    """Form files: the given number of photos for each zone."""
+    return [
+        (f"{zone}.photos", (f"{zone}{index}.jpg", picture(), "image/jpeg"))
+        for zone, count in zones.items()
+        for index in range(count)
+    ]
+
+
+@pytest.fixture
+def client(client: TestClient) -> TestClient:
+    """Browser of an admin; the demo provider is chosen and the worker runs only on demand."""
+    client.post("/setup", data={"name": "Анна", "password": PASSWORD, "repeat": PASSWORD})
+    client.post("/admin/llm", data={"provider": "demo"})
+    client.app.state.worker = Worker(load_config(), client.app.state.secret, Random(3))
+    return client
+
+
+def work(client: TestClient) -> None:
+    """Do everything that waits for the worker."""
+    client.app.state.worker.run_pending()
+
+
+def stored(session_id: int = 1) -> tuple[Status, SessionState]:
+    """Status and state as they are saved."""
+    with db.connect(load_config().db_path) as conn:
+        row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    return Status(row["status"]), SessionState.model_validate_json(row["state"])
+
+
+def start(client: TestClient, form: dict[str, str] | None = None, **zones: int) -> str:
+    """Create a session, let the photos be recognised and return the review page."""
+    page = client.post(
+        "/sessions", data=form or {}, files=files(**(zones or {"scenario": 1, "main": 2}))
+    )
+    assert page.url.path == "/sessions/1", page.text
+    work(client)
+    return client.get("/sessions/1").text
+
+
+def review_form(html: str) -> dict[str, str]:
+    """The fields of the review page as a browser would send them."""
+    html = html.split("<template")[0]
+    form = {}
+    for tag in re.findall(r"<input[^>]*>", html):
+        name, value = re.search(r'name="([^"]+)"', tag), re.search(r'value="([^"]*)"', tag)
+        if 'type="file"' in tag or ('type="checkbox"' in tag and "checked" not in tag):
+            continue
+        form[name[1]] = value[1] if value else ""
+    form |= dict(re.findall(r'<textarea name="([^"]+)"[^>]*>([^<]*)</textarea>', html))
+    for name, options in re.findall(r'<select name="([^"]+)">(.*?)</select>', html, re.S):
+        chosen = re.search(r'value="([^"]+)" selected', options)
+        form[name] = (chosen or re.search(r'value="([^"]+)"', options))[1]
+    return form
+
+
+def send(client: TestClient, form: dict[str, str], action: str, **zones: int):
+    """Press a button on the review page."""
+    return client.post(
+        "/sessions/1/review", data=form | {"action": action}, files=files(**zones) or None
+    )
+
+
+# --- A whole game
+
+
+@pytest.mark.parametrize("reserve", [0, 1])
+def test_full_game(client: TestClient, reserve: int) -> None:
+    form = {"tone": "epic", "wishes": "Больше собак", "setting.events_per_bunker": "2"}
+    html = start(client, form, scenario=1, main=2, reserve=reserve)
+    assert "Проверьте карточки" in html and "Ядерная зима" in html
+    assert ("скалолазание" in html) == bool(reserve)  # only the reserve team has the actress
+
+    assert send(client, review_form(html), "confirm").url.path == "/sessions/1"
+    assert "Придумываю события" in client.get("/sessions/1").text
+    work(client)
+
+    status, state = stored()
+    assert status == Status.DONE and not state.error
+    assert (state.tone, state.wishes) == ("epic", "Больше собак")
+    assert len(state.main_events) == 2 and bool(state.simulation.reserve) == bool(reserve)
+    assert set(state.voices) == {c.id for c in state.main.characters + state.reserve.characters}
+
+    page = client.get("/sessions/1").text
+    first = state.simulation.main.events[0]
+    assert f"<b>{first.chance}%</b>" in page and f"<b>{first.roll}</b>" in page
+    assert first.modifiers[0].reason in page
+    assert "Тишина в генераторной" in page and "Эпилог" in page
+    assert ("Резервный бункер" in page) == bool(reserve)
+    assert "Зам+ок" not in page
+    photo = f"/sessions/1/photos/{state.photos['main'].files[0]}"
+    assert photo in page
+    assert client.get(photo).headers["content-type"] == "image/jpeg"
+    assert "Готова" in client.get("/").text
+
+
+def test_lost_game_has_an_epilogue_and_no_final(client: TestClient) -> None:
+    options = {
+        "setting.lives_per_bunker": "1",
+        "setting.main_base_chance": "0",
+        "setting.modifier_limit": "0",
+        "setting.lowest_chance": "0",
+        "setting.critical_success_max": "0",
+    }
+    send(client, review_form(start(client, options)), "confirm")
+    work(client)
+
+    status, state = stored()
+    assert status == Status.DONE and state.simulation.main.lost and state.final is None
+    assert list(state.chapters) == ["main"] and state.chapters["main"].epilogue
+    assert "Бункер погиб" in client.get("/sessions/1").text
+
+
+def test_unknown_gender_follows_the_voice(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = []
+    complete = DemoProvider.complete
+    monkeypatch.setattr(
+        DemoProvider, "complete", lambda self, r: sent.append(r.data) or complete(self, r)
+    )
+    form = review_form(start(client))
+    form |= {f"main.{number}.gender": "unknown" for number in range(1, 5)}
+    send(client, form, "confirm")
+    work(client)
+
+    voices = stored()[1].voices
+    chapter = next(data for data in sent if isinstance(data, ChapterInput))
+    assert {c.id: c.gender for c in chapter.characters} == {
+        name: voice.gender for name, voice in voices.items()
+    }
+    assert len(set(voices.values())) == 4
+
+
+# --- Errors and restarts
+
+
+@pytest.mark.parametrize("stage", [AssessmentInput, FinalAssessmentInput, ChapterInput])
+@pytest.mark.parametrize("error", [UnavailableError(), RuntimeError("secret detail")])
+def test_retry_continues_without_new_rolls(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, stage: type, error: Exception
+) -> None:
+    send(client, review_form(start(client)), "confirm")
+    asked = []
+    complete = DemoProvider.complete
+
+    def fail(self: DemoProvider, request) -> str:
+        if isinstance(request.data, stage):
+            raise error
+        return complete(self, request)
+
+    def record(self: DemoProvider, request) -> str:
+        asked.append(type(request.data))
+        return complete(self, request)
+
+    monkeypatch.setattr(DemoProvider, "complete", fail)
+    work(client)
+    status, before = stored()
+    page = client.get("/sessions/1").text
+    assert status == Status.FAILED and before.error in page and "secret" not in page
+    assert (before.simulation is None) == (stage is AssessmentInput)
+    assert ("Вернуться к карточкам" in page) == (stage is AssessmentInput)
+
+    monkeypatch.setattr(DemoProvider, "complete", record)
+    client.post("/sessions/1/retry", data={"tone": "serious", "wishes": "Мягче"})
+    client.post("/sessions/1/retry")  # the second click changes nothing
+    work(client)
+
+    status, after = stored()
+    assert status == Status.DONE and (after.tone, after.wishes) == ("serious", "Мягче")
+    assert asked[0] is stage
+    assert after.main_events == before.main_events
+    if before.simulation:
+        assert after.simulation == before.simulation
+    if before.final:
+        assert after.final == before.final
+
+
+def test_cards_can_be_edited_until_the_dice_are_rolled(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send(client, review_form(start(client)), "confirm")
+    with monkeypatch.context() as patch:
+        patch.setattr(DemoProvider, "complete", lambda self, request: "not json")
+        work(client)
+    page = client.post("/sessions/1/edit")
+    assert "Проверьте карточки" in page.text
+
+    send(client, review_form(page.text), "confirm")
+    work(client)
+    before = stored()
+    assert before[0] == Status.DONE
+
+    client.post("/sessions/1/edit")
+    assert stored() == before
+
+
+def test_restart_goes_on_where_the_app_stopped(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send(client, review_form(start(client)), "confirm")
+
+    def die(self: DemoProvider, request) -> str:
+        if isinstance(request.data, ChapterInput):
+            raise KeyboardInterrupt  # the process ends in the middle of a stage
+        return complete(self, request)
+
+    complete = DemoProvider.complete
+    with monkeypatch.context() as patch:
+        patch.setattr(DemoProvider, "complete", die)
+        with pytest.raises(KeyboardInterrupt):
+            work(client)
+    status, before = stored()
+    assert status == Status.GENERATING and before.simulation
+
+    finished = Event()
+
+    def save(conn, session, status: Status, state: str) -> None:
+        save_session(conn, session, status, state)
+        if status == Status.DONE:
+            finished.set()
+
+    monkeypatch.setattr("app.pipeline.worker.save_session", save)
+    with db.connect(load_config().db_path) as conn:
+        conn.execute(
+            "INSERT INTO sessions (user_id, form_key, status, state) VALUES (1, 'cut', ?, '{}')",
+            (Status.UPLOADING,),
+        )
+    with TestClient(create_app(), cookies=client.cookies) as restarted:
+        assert finished.wait(10)
+        assert restarted.get("/sessions/2").status_code == 404
+    assert stored()[1].simulation == before.simulation
+
+
+def test_stage_that_keeps_killing_the_app_is_given_up(client: TestClient) -> None:
+    send(client, review_form(start(client)), "confirm")
+    with db.connect(load_config().db_path) as conn:
+        conn.execute("UPDATE sessions SET attempts = 3")
+    work(client)
+    assert stored()[0] == Status.FAILED
+
+    client.post("/sessions/1/retry")
+    work(client)
+    assert stored()[0] == Status.DONE
+
+
+def test_broken_state_does_not_stop_other_sessions(client: TestClient) -> None:
+    start(client)
+    client.post("/sessions", files=files(main=1))
+    with db.connect(load_config().db_path) as conn:
+        conn.execute("UPDATE sessions SET status = 'recognizing', state = '[]' WHERE id = 1")
+    work(client)
+    assert stored(2)[0] == Status.REVIEW
+
+
+# --- Review
+
+
+def test_edits_are_saved_and_escaped(client: TestClient) -> None:
+    html = start(client, scenario=1, main=1, reserve=1)
+    form = review_form(html)
+    form |= {
+        "main.1.name": "<script>alert(1)</script>",
+        "main.1.gender": "male",
+        "main.1.card.1.text": "Профессия: пожарный",
+        "main.1.card.1.item": "1",
+        "main.1.card.2.text": "",
+        "main.new1.name": "ветеринар",
+        "main.new1.card.new2.text": "Багаж: собака",
+        "main.new1.card.new2.item": "1",
+    }
+    form = {name: value for name, value in form.items() if not name.startswith("main.2.")}
+    page = send(client, form, "save")
+
+    assert "Сохранено" in page.text
+    assert "<script>alert" not in page.text and "&lt;script&gt;alert" in page.text
+    people = stored()[1].main.characters
+    assert [c.name for c in people[1:]] == ["повар", "учительница", "ветеринар"]
+    assert people[0].gender == "male" and len(people[0].traits) == 4
+    assert people[0].traits[0].kind == people[3].traits[0].kind == "item"
+    everybody = people + stored()[1].reserve.characters
+    ids = [c.id for c in everybody] + [t.id for c in everybody for t in c.traits]
+    assert len(ids) == len(set(ids))
+
+
+def test_new_photos_replace_only_their_zone(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, data_dir
+) -> None:
+    form = review_form(start(client, scenario=1, main=1, reserve=1))
+    old = stored()[1].photos
+    asked = []
+    complete = DemoProvider.complete
+    monkeypatch.setattr(
+        DemoProvider, "complete", lambda self, r: asked.append(r.data) or complete(self, r)
+    )
+    # Unsaved edits in three zones, then new photos for the main team.
+    form |= {
+        "catastrophe": "Потоп",
+        "main.1.name": "исчезнет",
+        "reserve.1.name": "дирижёр",
+        "main.people_count": "2",
+    }
+    page = send(client, form, "recognize.main", main=2)
+    assert "основная команда" in page.text
+    work(client)
+
+    status, state = stored()
+    assert status == Status.REVIEW
+    assert [(data.team, data.photo_count, data.people_count) for data in asked] == [("main", 2, 2)]
+    assert state.catastrophe == "Потоп" and state.reserve.characters[0].name == "дирижёр"
+    assert [c.name for c in state.main.characters] == ["хирург", "инженер"]
+    assert state.photos["reserve"] == old["reserve"] and len(state.photos["main"].files) == 2
+    names = {path.name for path in (data_dir / "sessions" / "1").iterdir()}
+    assert names == {name for zone in state.photos.values() for name in zone.files}
+
+
+def test_recognise_again_bypasses_the_cache_and_keeps_cards_on_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    form = review_form(start(client)) | {"main.1.name": "дирижёр"}
+    answers = [UnavailableError(), TeamAnswer(characters=[]).model_dump_json()]
+    asked = []
+
+    def complete(self: DemoProvider, request) -> str:
+        asked.append(request)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(DemoProvider, "complete", complete)
+    for error in ("временно недоступен", "не нашлось карточек"):
+        send(client, form, "refresh.main")
+        work(client)
+        page = client.get("/sessions/1").text
+        assert error in page and "дирижёр" in page
+        form = review_form(page)
+    assert len(asked) == 2
+    # Saving means that the user is content with the cards.
+    assert "не нашлось карточек" not in send(client, form, "save").text
+
+
+def test_generation_needs_complete_cards(client: TestClient) -> None:
+    form = review_form(start(client, main=1))  # no photo of the shelter
+    form = {name: value for name, value in form.items() if not name.startswith("main.")}
+    page = send(client, form | {"wishes": "Не потеряй"}, "confirm")
+
+    assert page.status_code == 400
+    assert "Опишите бункер" in page.text and "хотя бы один человек" in page.text
+    assert "Не потеряй" in page.text
+    assert stored()[0] == Status.REVIEW
+
+    page = send(client, review_form(page.text), "confirm", reserve=1)
+    assert "выбраны новые фото" in page.text
+
+
+def test_new_photos_are_not_taken_by_the_wrong_button(client: TestClient, data_dir) -> None:
+    form = review_form(start(client))
+    before = stored()[1].photos
+    page = send(client, form | {"main.1.name": "дирижёр"}, "refresh.main", main=1)
+
+    assert page.status_code == 400 and "выбраны новые фото" in page.text
+    status, state = stored()
+    assert status == Status.REVIEW and state.photos == before
+    assert state.main.characters[0].name == "дирижёр"
+    assert len(list((data_dir / "sessions" / "1").iterdir())) == 3
+
+
+def test_change_while_photos_are_stored_keeps_the_edits(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, data_dir
+) -> None:
+    form = review_form(start(client))
+    other_tab = TestClient(client.app, cookies=client.cookies)
+
+    def store_slowly(upload, directory) -> str:
+        monkeypatch.setattr("app.web.sessions.store_photo", store_photo)
+        send(other_tab, form | {"catastrophe": "Другая вкладка"}, "recognize.main", main=1)
+        work(client)
+        return store_photo(upload, directory)
+
+    monkeypatch.setattr("app.web.sessions.store_photo", store_slowly)
+    page = send(client, form | {"catastrophe": "Мои правки"}, "recognize.main", main=2)
+
+    assert page.status_code == 409
+    assert "Мои правки" in page.text and "в другой вкладке" in page.text
+    state = stored()[1]
+    assert state.catastrophe == "Другая вкладка" and len(state.photos["main"].files) == 1
+    assert f"photos/{state.photos['main'].files[0]}" in page.text
+    names = {path.name for path in (data_dir / "sessions" / "1").iterdir()}
+    assert names == {name for zone in state.photos.values() for name in zone.files}
+    assert "Мои правки" in send(client, review_form(page.text), "save").text
+
+
+def test_two_tabs_and_double_clicks(client: TestClient) -> None:
+    form = review_form(start(client))
+    send(client, form | {"catastrophe": "Первая вкладка"}, "save")
+    page = send(client, form | {"catastrophe": "Вторая вкладка"}, "save")
+    assert page.status_code == 409 and "Вторая вкладка" in page.text
+    assert stored()[1].catastrophe == "Первая вкладка"
+
+    form = review_form(page.text)
+    send(client, form, "confirm")
+    after_first = stored()
+    assert send(client, form, "confirm").status_code == 200
+    assert stored() == after_first and after_first[1].catastrophe == "Вторая вкладка"
+
+
+# --- New session and uploads
+
+
+def test_form_sent_twice_creates_one_session(client: TestClient) -> None:
+    for _ in range(2):
+        page = client.post("/sessions", data={"form_key": "same"}, files=files(main=1))
+        assert page.url.path == "/sessions/1"
+    with db.connect(load_config().db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("form", "photos", "message"),
+    [
+        ({}, files(scenario=1), "фото основной команды"),
+        ({"setting.events_per_bunker": "0"}, files(main=1), "Событий на бункер"),
+        ({"setting.lowest_chance": "99"}, files(main=1), "противоречат"),
+        ({"main.people_count": "много"}, files(main=1), "число людей"),
+        ({"main.people_count": "1" * 5000}, files(main=1), "число людей"),
+        ({}, [("main.photos", ("notes.txt", b"hello", "image/jpeg"))], "notes.txt"),
+        ({}, files(main=31), "не больше 30"),
+    ],
+)
+def test_bad_new_session(
+    client: TestClient, data_dir, form: dict[str, str], photos: list, message: str
+) -> None:
+    page = client.post("/sessions", data=form | {"wishes": "Не потеряй"}, files=photos)
+
+    assert page.status_code == 400
+    assert message in page.text and "Не потеряй" in page.text
+    assert "Пока нет ни одной сессии" in client.get("/").text
+    assert not list((data_dir / "sessions").glob("*"))
+
+
+def test_big_uploads_and_other_pages(client: TestClient) -> None:
+    too_big = {"content-length": "400000000", "content-type": "multipart/form-data; boundary=x"}
+    assert client.post("/sessions", content=b"--x", headers=too_big).status_code == 413
+    assert "Такой страницы нет" in client.get("/nothing").text
+
+
+def test_unexpected_error_has_a_page_and_no_details(client: TestClient) -> None:
+    start(client)
+    with db.connect(load_config().db_path) as conn:
+        conn.execute("UPDATE sessions SET state = '[\"secret\"]'")
+    with pytest.raises(ValueError):  # the server gets it too, for the log
+        client.get("/sessions/1")
+
+    page = TestClient(client.app, cookies=client.cookies, raise_server_exceptions=False).get(
+        "/sessions/1"
+    )
+    assert page.status_code == 500
+    assert "Внутренняя ошибка" in page.text and "secret" not in page.text
+
+
+# --- Access
+
+
+def test_users_see_only_their_own_sessions(client: TestClient) -> None:
+    start(client)
+    photo = f"/sessions/1/photos/{stored()[1].photos['main'].files[0]}"
+    with db.connect(load_config().db_path) as conn:
+        conn.execute(
+            "INSERT INTO users (name, password_hash, is_admin, login_key)"
+            " VALUES ('Боря', ?, 0, 'k')",
+            (hash_password(PASSWORD),),
+        )
+    other = TestClient(client.app)
+    assert other.get(photo).url.path == "/login"
+    assert other.post("/sessions", files=files(main=1)).url.path == "/login"
+    other.post("/login", data={"name": "Боря", "password": PASSWORD})
+
+    before = stored()
+    assert "Игра 1" not in other.get("/").text
+    for path in ("/sessions/1", photo):
+        assert other.get(path).status_code == 404
+    for path in ("review", "retry", "edit"):
+        assert other.post(f"/sessions/1/{path}", data={"action": "save"}).status_code == 404
+    assert stored() == before
+
+    assert other.post("/sessions", files=files(main=1)).url.path == "/sessions/2"
+    page = client.get("/").text
+    assert "Игра 2" in page and "Боря" in page
+    assert client.get("/sessions/2").status_code == 200
+    assert client.get("/sessions/1/photos/..%2F..%2Fbunker.db").status_code == 404
+
+
+def test_state_is_plain_json(client: TestClient) -> None:
+    """Defaults must not be shared between sessions."""
+    state = SessionState()
+    state.main.characters.append(None)
+    state.photos["main"].files.append("x")
+    assert SessionState().main.characters == [] and not SessionState().photos["main"].files
+    assert json.loads(SessionState().model_dump_json())["photos"]["main"]["files"] == []

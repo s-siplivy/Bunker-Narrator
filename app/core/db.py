@@ -35,6 +35,24 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         """,
     ),
     ("CREATE TABLE llm_cache (key TEXT PRIMARY KEY, answer TEXT NOT NULL)",),
+    (
+        # Nothing could create a session before this version, so the old table is empty.
+        "DROP TABLE sessions",
+        # form_key identifies one filled-in form, so that sending it twice creates one session.
+        # attempts counts the starts of the current stage that never came to an end.
+        """
+        CREATE TABLE sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users (id),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            form_key TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL,
+            state TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0
+        )
+        """,
+    ),
 )
 
 

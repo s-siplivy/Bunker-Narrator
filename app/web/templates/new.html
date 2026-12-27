@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "_forms.html" as parts %}
+{% block title %}Новая игра{% endblock %}
+{% block content %}
+<h1>Новая игра</h1>
+{{ parts.errors(errors) }}
+<form method="post" action="/sessions" enctype="multipart/form-data" autocomplete="off" data-upload data-max-bytes="{{ limits.MAX_UPLOAD_BYTES }}">
+  <input type="hidden" name="form_key" value="{{ form_key }}">
+  <p class="muted">На одном фото может быть одна карта, все карты одного человека или карты нескольких людей.</p>
+  {% for zone, label in zones.items() %}
+  <section class="card">
+    <h2>{{ label }}</h2>
+    {% if zone == "scenario" %}
+    <p class="muted">Чего не будет на фото, можно вписать после распознавания.</p>
+    {% elif zone == "reserve" %}
+    <p class="muted">Те, кого не взяли в основной бункер. Если таких нет, оставьте пустым.</p>
+    {% endif %}
+    {{ parts.photo_input(zone, "Добавить фото", limits.MAX_PHOTOS) }}
+    {% if zone != "scenario" %}{{ parts.people_count(zone, state.team(zone), limits.MAX_PEOPLE) }}{% endif %}
+  </section>
+  {% endfor %}
+  <section class="card">
+    <h2>История</h2>
+    {{ parts.story_options(state, tones, limits.MAX_WISHES) }}
+    {{ parts.game_settings(setting_labels, setting_limits, setting_values) }}
+  </section>
+  <button class="wide">Распознать карточки</button>
+  <p class="form-message" role="alert" hidden></p>
+</form>
+{% endblock %}

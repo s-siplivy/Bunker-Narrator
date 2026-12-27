@@ -1,12 +1,19 @@
 # BunkerManager
 
 A private web app for the card game "Bunker". After the players choose who enters the bunker, the
-app will read photos of the cards, invent what happens next, roll the dice and tell the story as one
-MP3 in Russian.
+app reads photos of the cards, invents what happens next, rolls the dice and tells the story in
+Russian.
 
-**Status: early.** The first start creates an admin, then there is a login and an empty session list.
-The admin can choose and test an LLM service under "Настройки". The game rules and the LLM stages
-exist in code, but there is no way to play yet.
+**Status: playable as text.** The MP3 with the story is not there yet, and the admin area has only
+the LLM settings.
+
+## Play
+
+1. The first start creates an admin. Under "Настройки" choose an LLM service, enter its API key and
+   test the connection. "Демо" needs no key: it ignores the photos and gives canned answers.
+2. "Новая игра": add photos of the cards (JPEG, PNG, WebP or HEIC), choose the tone, start.
+3. Check the recognised cards, correct them and start the story. It runs in the background; the page
+   can be closed. If a stage fails, the page offers to continue from it, with the same dice rolls.
 
 ## Requirements
 
