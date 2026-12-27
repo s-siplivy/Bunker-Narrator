@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp
 
 from app.core.config import load_config
 from app.core.db import init_db
@@ -18,9 +19,16 @@ from app.speech.model import prefetch_model
 from app.web import admin, admin_users, login, sessions
 from app.web.auth import LoginRequired, redirect_to_login, reject_cross_site
 from app.web.errors import show_error
+from app.web.headers import SecurityHeaders
 from app.web.templating import WEB_DIR
 
 MAX_FORM_BYTES = 1_000_000  # routes that take photos have their own limit
+
+
+class _App(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        # add_middleware would miss the error page and the answer to a body that is too large.
+        return SecurityHeaders(super().build_middleware_stack())
 
 
 @asynccontextmanager
@@ -45,7 +53,7 @@ def create_app() -> FastAPI:
     config = load_config()
     init_db(config.db_path)
 
-    app = FastAPI(
+    app = _App(
         title="BunkerManager",
         dependencies=[Depends(reject_cross_site)],
         openapi_url=None,  # also turns off the public /docs pages

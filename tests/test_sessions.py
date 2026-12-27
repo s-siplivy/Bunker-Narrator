@@ -231,6 +231,7 @@ def test_player_gets_the_mp3_in_ranges(client: TestClient) -> None:
     assert soundfile.info(BytesIO(whole.content)).duration > 60
     part = client.get("/sessions/1/story.mp3", headers={"Range": "bytes=1000-1999"})
     assert part.status_code == 206 and part.content == whole.content[1000:2000]
+    assert "default-src 'self'" in part.headers["content-security-policy"]
 
 
 @pytest.mark.parametrize(
@@ -540,6 +541,25 @@ def test_generation_needs_complete_cards(client: TestClient) -> None:
     assert "выбраны новые фото" in page.text
 
 
+def test_too_many_people_or_cards_keep_the_edits(client: TestClient) -> None:
+    form = review_form(start(client))
+    crowd = {f"reserve.new{n}.name": f"гость {n}" for n in range(31)}
+    page = send(client, form | crowd, "confirm")
+    assert page.status_code == 400 and "Резервная команда: не больше 30 человек" in page.text
+    assert "гость 30" in page.text and stored()[0] == Status.REVIEW
+
+    cards = {f"main.1.card.new{n}.text": f"карта {n}" for n in range(31)}
+    page = send(client, review_form(page.text) | {"main.1.name": "повар"} | cards, "confirm")
+    assert page.status_code == 400 and "Основная команда, повар: не больше 30 карт" in page.text
+    assert "карта 30" in page.text and stored()[0] == Status.REVIEW
+
+    form = review_form(
+        send(client, form | {"revision": review_form(page.text)["revision"]}, "save").text
+    )
+    send(client, form, "confirm")
+    assert stored()[0] == Status.GENERATING
+
+
 def test_new_photos_are_not_taken_by_the_wrong_button(client: TestClient, data_dir) -> None:
     form = review_form(start(client))
     before = stored()[1].photos
@@ -641,6 +661,30 @@ def test_big_uploads_and_other_pages(client: TestClient) -> None:
     too_big = {"content-length": "400000000", "content-type": "multipart/form-data; boundary=x"}
     assert client.post("/sessions", content=b"--x", headers=too_big).status_code == 413
     assert "Такой страницы нет" in client.get("/nothing").text
+    for number in (2**63, "9" * 5000, "abc"):
+        assert client.get(f"/sessions/{number}").status_code == 404
+        assert client.post(f"/sessions/{number}/delete").status_code == 404
+        assert client.post(f"/admin/users/{number}/delete").status_code == 404
+
+
+def test_every_answer_has_the_security_headers(client: TestClient) -> None:
+    start(client)
+    with db.connect(load_config().db_path) as conn:
+        conn.execute("UPDATE sessions SET state = '[]'")
+    browser = TestClient(client.app, cookies=client.cookies, raise_server_exceptions=False)
+    too_big = {"content-length": "2000000"}
+    answers = {
+        200: browser.get("/health"),
+        303: TestClient(client.app).get("/", follow_redirects=False),
+        404: browser.get("/static/nothing"),
+        413: browser.post("/nothing", content=b"x", headers=too_big),
+        500: browser.get("/sessions/1"),
+    }
+    for status, answer in answers.items():
+        assert answer.status_code == status
+        assert "frame-ancestors 'none'" in answer.headers["content-security-policy"]
+        assert answer.headers["x-content-type-options"] == "nosniff"
+        assert answer.headers["referrer-policy"] == "same-origin"
 
 
 def test_unexpected_error_has_a_page_and_no_details(client: TestClient) -> None:

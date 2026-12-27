@@ -66,6 +66,8 @@ try {
     $buildArgs = @(
         'buildx', 'build',
         '--platform', 'linux/arm64',
+        # A cached layer would keep old versions of the libraries that parse uploaded photos.
+        '--pull', '--no-cache',
         '--tag', "${Image}:$Version",
         '--tag', "${Image}:latest",
         '--push', '.'

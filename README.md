@@ -105,7 +105,9 @@ For every version, commit your changes, then:
 .\publish.ps1 -Version 0.1.0           # builds linux/arm64, pushes 0.1.0 and latest
 ```
 
-Use a new number every time, so that you can go back to an old version.
+Use a new number every time, so that you can go back to an old version. A release is always built
+from scratch, without cached layers, to include the latest security updates of Python and the
+libraries. That makes it slow; publish now and then even without changes of your own.
 
 ## Deploy on the Raspberry Pi
 
