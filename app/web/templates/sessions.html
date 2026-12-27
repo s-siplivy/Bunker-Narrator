@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_forms.html" as parts %}
 {% block title %}Сессии{% endblock %}
 {% block content %}
 <h1>Сессии</h1>
@@ -11,7 +12,7 @@
       <strong>Игра {{ session.id }}</strong>
       <span class="badge {{ session.status }}">{{ labels[session.status] }}</span>
       <span class="muted">
-        <time datetime="{{ session.created_at | replace(' ', 'T') }}Z">{{ session.created_at[:10] }}</time>
+        {{ parts.date(session) }}
         {%- if session.user_id != user.id %} · {{ session.author }}{% endif %}
       </span>
     </a>

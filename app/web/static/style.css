@@ -233,6 +233,50 @@ summary {
   white-space: pre-line;
 }
 
+/* --- Admin area and deleting */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+
+.tabs a {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  text-decoration: none;
+}
+
+.tabs [aria-current] {
+  background: var(--surface);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+section.card.compact {
+  gap: 0.25rem;
+}
+
+.compact .badge {
+  font-weight: 400;
+}
+
+.danger summary {
+  color: var(--error);
+}
+
+.danger p {
+  margin: 0;
+}
+
+.danger button {
+  background: transparent;
+  border-color: currentcolor;
+  color: var(--error);
+}
+
 /* --- List of sessions */
 
 .sessions,

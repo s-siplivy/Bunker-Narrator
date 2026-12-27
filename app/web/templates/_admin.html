@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "_forms.html" as parts %}
+{% block content %}
+<nav class="tabs" aria-label="Настройки">
+  {% for path, label in (("llm", "LLM"), ("instructions", "Инструкции"), ("new-game", "Новая игра"), ("users", "Пользователи"), ("sessions", "История")) %}
+  <a href="/admin/{{ path }}" {% if request.url.path.startswith("/admin/" ~ path) %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+<h1>{{ self.title() }}</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{{ parts.errors(errors) }}
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% block page %}{% endblock %}
+{% endblock %}

@@ -35,6 +35,33 @@ def create_first_admin(conn: sqlite3.Connection, name: str, password: str) -> bo
     return cursor.rowcount == 1
 
 
+def create_user(conn: sqlite3.Connection, name: str, password: str, is_admin: bool) -> bool:
+    """Add a user; False when the name is taken."""
+    cursor = conn.execute(
+        "INSERT INTO users (name, password_hash, is_admin, login_key) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT (name) DO NOTHING",
+        (name, hash_password(password), is_admin, _new_login_key()),
+    )
+    return cursor.rowcount == 1
+
+
+def delete_user(conn: sqlite3.Connection, user_id: int, heir_id: int) -> bool:
+    """Delete a user and hand the sessions over to another user, who must be an admin.
+
+    So at least one admin always remains. False when nothing was deleted.
+    """
+    if user_id == heir_id:
+        return False
+    # Checked again here: two admins may delete each other at the same moment.
+    is_admin = "EXISTS (SELECT 1 FROM users WHERE id = ? AND is_admin)"
+    conn.execute(
+        f"UPDATE sessions SET user_id = ? WHERE user_id = ? AND {is_admin}",
+        (heir_id, user_id, heir_id),
+    )
+    cursor = conn.execute(f"DELETE FROM users WHERE id = ? AND {is_admin}", (user_id, heir_id))
+    return cursor.rowcount == 1
+
+
 def get_user(conn: sqlite3.Connection, user_id: int) -> User | None:
     """Find a user by id."""
     return _to_user(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
@@ -57,9 +84,15 @@ def set_password(conn: sqlite3.Connection, name: str, password: str) -> bool:
     return cursor.rowcount == 1
 
 
+def list_users(conn: sqlite3.Connection) -> list[User]:
+    """List all users by name."""
+    rows = conn.execute("SELECT * FROM users ORDER BY name").fetchall()
+    return [user for row in rows if (user := _to_user(row))]
+
+
 def user_names(conn: sqlite3.Connection) -> list[str]:
     """List all user names."""
-    return [row["name"] for row in conn.execute("SELECT name FROM users ORDER BY name")]
+    return [user.name for user in list_users(conn)]
 
 
 def _new_login_key() -> str:

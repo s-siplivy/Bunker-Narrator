@@ -39,6 +39,7 @@ from app.llm.schemas import (
 )
 from app.pipeline.chapters import Chapter, PlayedEvent, played_chapters
 from app.pipeline.lengths import LENGTHS, MIN_EVENT_WORDS
+from app.pipeline.settings import Instructions
 from app.pipeline.state import SessionState
 from app.pipeline.track import build_track
 from app.speech.recording import record
@@ -54,6 +55,7 @@ class Tools:
     """What the stages need besides the state."""
 
     provider: Callable[[], Provider]  # created on demand: a missing key fails only an LLM stage
+    instructions: Instructions  # from the admin
     rng: Random
     directory: Path  # files of the session
     models_dir: Path
@@ -100,6 +102,7 @@ def _invent_events(state: SessionState, tools: Tools) -> None:
             wishes=state.wishes,
         ),
         state.tone,
+        tools.instructions.events,
     )
     state.main_events = _events("m", answer.main_events)
     state.reserve_shelter = answer.reserve_shelter
@@ -163,7 +166,7 @@ def _assess(
         ],
         modifier_limit=state.settings.modifier_limit,
     )
-    answer = stages.assess_events(tools.provider(), data)
+    answer = stages.assess_events(tools.provider(), data, tools.instructions.assessment)
     return [EventAssessment.model_validate(e.model_dump()) for e in answer.events]
 
 
@@ -213,6 +216,7 @@ def _play_final(state: SessionState, tools: Tools) -> None:
             inventory=[_card(item) for b in bunkers for item in b.inventory],
             modifier_limit=state.settings.modifier_limit,
         ),
+        tools.instructions.assessment,
     )
     modifiers = [Modifier.model_validate(m.model_dump()) for m in answer.modifiers]
     state.final = rules.play_final(state.simulation, modifiers, state.settings, tools.rng)
@@ -244,7 +248,9 @@ def _story_stage(key: str, label: str, applies: Callable[[SessionState], bool]) 
             words_per_event=_words_per_event(state, chapters),
             wishes=state.wishes,
         )
-        state.chapters[key] = stages.write_chapter(tools.provider(), data, state.tone)
+        state.chapters[key] = stages.write_chapter(
+            tools.provider(), data, state.tone, tools.instructions.stories
+        )
 
     return Stage(f"story_{key}", label, run, applies)
 

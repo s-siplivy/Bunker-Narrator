@@ -14,17 +14,20 @@ from app.core.config import Config
 from app.core.sessions import (
     Session,
     Status,
-    delete_session,
+    delete_unfinished_uploads,
+    deleted_sessions,
+    forget_session,
     save_session,
     take_next,
-    unfinished_uploads,
 )
 from app.core.settings import load_settings
 from app.llm.errors import LlmError
 from app.llm.provider import Provider
 from app.llm.settings import SECTION, LlmSettings, create_provider
 from app.pipeline.generation import Tools, next_stage
+from app.pipeline.photos import directory_lock
 from app.pipeline.recognition import next_zone, recognize_zone
+from app.pipeline.settings import INSTRUCTIONS_SECTION, Instructions
 from app.pipeline.state import SessionState, load_state
 from app.speech.errors import SpeechError
 
@@ -34,6 +37,7 @@ logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 STOP_TIMEOUT = 5.0  # seconds; an LLM call can last minutes and is simply repeated later
 PAUSE_AFTER_FAILURE = 30.0  # seconds
+FILES_IN_USE_PAUSE = 30.0  # seconds until the next try to delete them
 
 UNEXPECTED = "Внутренняя ошибка. Попробуйте ещё раз."
 INTERRUPTED = "Приложение несколько раз остановилось на этом этапе. Попробуйте ещё раз."
@@ -49,12 +53,14 @@ class Worker:
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
+        self._files_in_use = False  # some files of deleted sessions are still there
         self._progress = (0, "")  # session id and how far its stage is
 
     def start(self) -> None:
         """Start the thread. It begins with the sessions that an earlier run left unfinished."""
         self._stopping.clear()
-        self._remove_unfinished_uploads()
+        with db.connect(self._config.db_path) as conn:
+            delete_unfinished_uploads(conn)
         self._thread = threading.Thread(target=self._loop, name="worker", daemon=True)
         self._thread.start()
 
@@ -66,7 +72,7 @@ class Worker:
             self._thread.join(STOP_TIMEOUT)
 
     def wake(self) -> None:
-        """Tell the worker that a session got a working status."""
+        """Tell the worker that a session got a working status or was deleted."""
         self._wake.set()
 
     def progress(self, session_id: int) -> str:
@@ -83,19 +89,39 @@ class Worker:
         while not self._stopping.is_set():
             try:
                 self.run_pending()
-                self._wake.wait()
+                self._wake.wait(FILES_IN_USE_PAUSE if self._files_in_use else None)
                 self._wake.clear()
             except Exception:  # such as a full disk; errors of a stage do not get here
                 logger.exception("the worker could not save its work")
                 self._stopping.wait(PAUSE_AFTER_FAILURE)
 
-    def _remove_unfinished_uploads(self) -> None:
+    def _remove_deleted(self) -> None:
+        """Free the files of deleted sessions.
+
+        Only this thread does it, between two stages, so no stage loses its files while it runs.
+        Windows refuses while a file is being sent to a browser, and an upload may hold the lock
+        for long; then the row stays for a new try.
+        """
         with db.connect(self._config.db_path) as conn:
-            for session_id in unfinished_uploads(conn):
-                shutil.rmtree(self._config.session_dir(session_id), ignore_errors=True)
-                delete_session(conn, session_id)
+            session_ids = deleted_sessions(conn)
+        self._files_in_use = False
+        for session_id in session_ids:
+            directory = self._config.session_dir(session_id)
+            if not directory_lock.acquire(blocking=False):
+                self._files_in_use = True
+                return
+            try:
+                shutil.rmtree(directory, ignore_errors=True)
+            finally:
+                directory_lock.release()
+            if directory.exists():
+                self._files_in_use = True
+                continue
+            with db.connect(self._config.db_path) as conn:
+                forget_session(conn, session_id)
 
     def _run_one(self) -> bool:
+        self._remove_deleted()
         with db.connect(self._config.db_path) as conn:
             session = take_next(conn)
         if session is None:
@@ -153,8 +179,11 @@ class Worker:
         def report(text: str) -> None:
             self._progress = (session.id, text)
 
+        with db.connect(self._config.db_path) as conn:
+            instructions = load_settings(conn, self._secret, INSTRUCTIONS_SECTION, Instructions)
         return Tools(
             provider=self._provider,
+            instructions=instructions,
             rng=self._rng,
             directory=self._config.session_dir(session.id),
             models_dir=self._config.models_dir,

@@ -33,12 +33,8 @@ def setup(
     name = name.strip()
     if not name:
         return _setup_form(request, name, "Введите имя.")
-    if len(password) < users.MIN_PASSWORD_LENGTH:
-        return _setup_form(
-            request, name, f"Пароль должен быть не короче {users.MIN_PASSWORD_LENGTH} символов."
-        )
-    if password != repeat:
-        return _setup_form(request, name, "Пароли не совпадают.")
+    if problem := password_problem(password, repeat):
+        return _setup_form(request, name, problem)
     with db.connect(request.app.state.config.db_path) as conn:
         created = users.create_first_admin(conn, name, password)
     if not created:
@@ -76,6 +72,13 @@ def logout() -> Response:
     response = RedirectResponse("/login", status_code=303)
     clear_login_cookie(response)
     return response
+
+
+def password_problem(password: str, repeat: str) -> str:
+    """Say in Russian why a new password is refused; empty when it is fine."""
+    if len(password) < users.MIN_PASSWORD_LENGTH:
+        return f"Пароль должен быть не короче {users.MIN_PASSWORD_LENGTH} символов."
+    return "" if password == repeat else "Пароли не совпадают."
 
 
 def _any_user_exists(request: Request) -> bool:

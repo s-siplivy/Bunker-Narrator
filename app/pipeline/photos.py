@@ -19,6 +19,9 @@ MAX_PIXELS = 64_000_000  # enough for the 48 and 50 megapixel modes of phones
 MAX_SIDE = 2000
 JPEG_QUALITY = 85
 
+# Held while photos are added to a session and while its directory is deleted.
+directory_lock = threading.Lock()
+
 # A decoded photo can take 200 MB, so only one at a time.
 _decoding = threading.Lock()
 

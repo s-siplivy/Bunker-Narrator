@@ -1,0 +1,13 @@
+{% extends "_admin.html" %}
+{% block title %}Инструкции{% endblock %}
+{% block page %}
+<p class="muted">Дополнения к заданиям для LLM. Действуют для всех игр со следующего этапа: то, что уже придумано или написано, не изменится.</p>
+<form class="card" method="post" action="/admin/instructions">
+  {% for name, label in labels.items() %}
+  <label>{{ label }}
+    <textarea name="{{ name }}" rows="4" maxlength="{{ max_length }}" placeholder="Необязательно">{{ values[name] }}</textarea>
+  </label>
+  {% endfor %}
+  <button>Сохранить</button>
+</form>
+{% endblock %}

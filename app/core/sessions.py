@@ -14,6 +14,7 @@ class Status(StrEnum):
     GENERATING = "generating"
     FAILED = "failed"  # the generation stopped and can be continued
     DONE = "done"
+    DELETED = "deleted"  # nobody sees it; the worker removes the files, then the row
 
 
 @dataclass(frozen=True)
@@ -33,13 +34,14 @@ class Session:
 _SELECT = """
     SELECT sessions.id, user_id, users.name AS author, created_at, status, state, revision, attempts
     FROM sessions JOIN users ON users.id = user_id
+    WHERE status != 'deleted'
 """
 
 
 def list_sessions(conn: sqlite3.Connection, user: User) -> list[Session]:
     """List sessions, newest first: an admin sees all, other users see their own."""
     rows = conn.execute(
-        f"{_SELECT} WHERE ? OR user_id = ? ORDER BY sessions.id DESC", (user.is_admin, user.id)
+        f"{_SELECT} AND (? OR user_id = ?) ORDER BY sessions.id DESC", (user.is_admin, user.id)
     )
     return [_to_session(row) for row in rows]
 
@@ -47,7 +49,7 @@ def list_sessions(conn: sqlite3.Connection, user: User) -> list[Session]:
 def get_session(conn: sqlite3.Connection, session_id: int, user: User) -> Session | None:
     """Find a session; None also when the user may not see it."""
     row = conn.execute(
-        f"{_SELECT} WHERE sessions.id = ? AND (? OR user_id = ?)",
+        f"{_SELECT} AND sessions.id = ? AND (? OR user_id = ?)",
         (session_id, user.is_admin, user.id),
     ).fetchone()
     return _to_session(row) if row else None
@@ -80,14 +82,27 @@ def save_session(conn: sqlite3.Connection, session: Session, status: Status, sta
 
 
 def delete_session(conn: sqlite3.Connection, session_id: int) -> None:
-    """Delete the row. The files are up to the caller."""
-    conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+    """Hide the session for good. The worker frees its files: wake it afterwards.
+
+    The new revision makes every save fail that is still on its way.
+    """
+    _delete_where(conn, "id = ?", session_id)
 
 
-def unfinished_uploads(conn: sqlite3.Connection) -> list[int]:
-    """List sessions whose photos were never stored completely."""
-    rows = conn.execute("SELECT id FROM sessions WHERE status = ?", (Status.UPLOADING,))
+def delete_unfinished_uploads(conn: sqlite3.Connection) -> None:
+    """Delete the sessions whose photos were never stored completely."""
+    _delete_where(conn, "status = ?", Status.UPLOADING)
+
+
+def deleted_sessions(conn: sqlite3.Connection) -> list[int]:
+    """List deleted sessions whose files may still exist."""
+    rows = conn.execute("SELECT id FROM sessions WHERE status = ?", (Status.DELETED,))
     return [row["id"] for row in rows]
+
+
+def forget_session(conn: sqlite3.Connection, session_id: int) -> None:
+    """Remove the row of a deleted session once its files are gone."""
+    conn.execute("DELETE FROM sessions WHERE id = ? AND status = ?", (session_id, Status.DELETED))
 
 
 def take_next(conn: sqlite3.Connection) -> Session | None:
@@ -96,13 +111,22 @@ def take_next(conn: sqlite3.Connection) -> Session | None:
     Recognition goes first: it is short, and somebody is waiting for the review page.
     """
     row = conn.execute(
-        f"{_SELECT} WHERE status IN (?, ?) ORDER BY status = ?, sessions.id LIMIT 1",
+        f"{_SELECT} AND status IN (?, ?) ORDER BY status = ?, sessions.id LIMIT 1",
         (Status.RECOGNIZING, Status.GENERATING, Status.GENERATING),
     ).fetchone()
     if row is None:
         return None
     conn.execute("UPDATE sessions SET attempts = attempts + 1 WHERE id = ?", (row["id"],))
     return _to_session(row)
+
+
+def _delete_where(conn: sqlite3.Connection, condition: str, value: object) -> None:
+    # The form key is given up, so that the same form can be sent again after an error.
+    conn.execute(
+        "UPDATE sessions SET status = ?, form_key = hex(randomblob(16)), revision = revision + 1"
+        f" WHERE {condition}",
+        (Status.DELETED, value),
+    )
 
 
 def _to_session(row: sqlite3.Row) -> Session:

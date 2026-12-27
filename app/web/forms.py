@@ -10,8 +10,8 @@ from starlette.datastructures import FormData, UploadFile
 
 from app.game.models import Gender, TraitKind
 from app.game.settings import GameSettings
-from app.llm.tones import DEFAULT_TONE, TONES
-from app.pipeline.lengths import DEFAULT_LENGTH, LENGTHS
+from app.llm.tones import TONES
+from app.pipeline.lengths import LENGTHS
 from app.pipeline.state import SessionState, Zone, make_characters
 from app.web.auth import CurrentUser
 
@@ -75,17 +75,16 @@ UploadForm = Annotated[FormData, Depends(_read_upload_form)]
 
 
 def read_options(state: SessionState, form: FormData) -> list[str]:
-    """Take the tone, the wishes, the settings and the team sizes. Returns errors in Russian."""
-    errors = []
-    read_story_options(state, _text(form, "tone"), _text(form, "length"), _text(form, "wishes"))
-    try:
-        state.settings = GameSettings.model_validate(
-            {name: value for name in setting_values(state) if (value := _setting(form, name))}
-        )
-    except ValidationError as error:
-        errors += _settings_errors(error)
+    """Take the tone, the wishes, the settings and the team sizes. Returns errors in Russian.
+
+    An empty tone, length or setting stays as it is in the state.
+    """
+    read_story_options(
+        state, read_text(form, "tone"), read_text(form, "length"), read_text(form, "wishes")
+    )
+    state.settings, errors = read_game_settings(form, state.settings)
     for zone in TEAM_ZONES:
-        count = _text(form, f"{zone}.people_count", 10)
+        count = read_text(form, f"{zone}.people_count", 10)
         if not count:
             state.team(zone).people_count = None
         elif count.isdecimal() and 1 <= int(count) <= MAX_PEOPLE:
@@ -95,18 +94,31 @@ def read_options(state: SessionState, form: FormData) -> list[str]:
     return errors
 
 
+def read_game_settings(form: FormData, base: GameSettings) -> tuple[GameSettings, list[str]]:
+    """Return the settings with base for the empty fields, or base and errors in Russian."""
+    values = base.model_dump()
+    sent = {name: value for name in values if (value := _setting(form, name))}
+    try:
+        return GameSettings.model_validate(values | sent), []
+    except ValidationError as error:
+        return base, _settings_errors(error)
+
+
 def read_story_options(state: SessionState, tone: str, length: str, wishes: str) -> None:
     """Take the options that can still change after the dice were rolled."""
-    state.tone = tone if tone in TONES else DEFAULT_TONE
-    state.length = length if length in LENGTHS else DEFAULT_LENGTH
+    state.tone = tone if tone in TONES else state.tone
+    state.length = length if length in LENGTHS else state.length
     state.wishes = _clean(wishes, MAX_WISHES)
 
 
-def setting_values(state: SessionState, form: FormData | None = None) -> dict[str, str]:
-    """Return the settings as the form shows them. Values that were just sent win."""
-    values = state.settings.model_dump()
-    values["characters_can_die"] = "yes" if state.settings.characters_can_die else "no"
-    return {name: _setting(form, name) or str(value) for name, value in values.items()}
+def setting_values(settings: GameSettings, form: FormData | None = None) -> dict[str, str]:
+    """Return the settings as the form shows them. Fields that were just sent win, also empty."""
+    values = settings.model_dump()
+    values["characters_can_die"] = "yes" if settings.characters_can_die else "no"
+    return {
+        name: _setting(form, name) if form and f"setting.{name}" in form else str(value)
+        for name, value in values.items()
+    }
 
 
 def number_limits() -> dict[str, tuple[int, int]]:
@@ -138,8 +150,8 @@ def read_photos(form: FormData) -> tuple[dict[Zone, list[UploadFile]], list[str]
 def read_review(state: SessionState, form: FormData) -> list[str]:
     """Take everything the user can edit on the review page. Returns errors in Russian."""
     errors = read_options(state, form)
-    state.catastrophe = _text(form, "catastrophe", MAX_LONG_TEXT)
-    state.shelter = _text(form, "shelter", MAX_LONG_TEXT)
+    state.catastrophe = read_text(form, "catastrophe", MAX_LONG_TEXT)
+    state.shelter = read_text(form, "shelter", MAX_LONG_TEXT)
     for zone in TEAM_ZONES:
         state.team(zone).characters = make_characters(zone, _read_people(form, zone))
     # Nothing to complain about once the cards are there, read or typed.
@@ -224,10 +236,11 @@ def _settings_errors(error: ValidationError) -> list[str]:
 
 
 def _setting(form: FormData | None, name: str) -> str:
-    return _text(form, f"setting.{name}", 20) if form else ""
+    return read_text(form, f"setting.{name}", 20) if form else ""
 
 
-def _text(form: FormData, name: str, limit: int = 100_000) -> str:
+def read_text(form: FormData, name: str, limit: int = 100_000) -> str:
+    """Return a text field, trimmed and cut to the limit; empty when it was not sent."""
     value = form.get(name)
     return _clean(value, limit) if isinstance(value, str) else ""
 

@@ -1,9 +1,7 @@
-{% extends "base.html" %}
+{% extends "_admin.html" %}
+{% import "_forms.html" as parts %}
 {% block title %}Настройки LLM{% endblock %}
-{% block content %}
-<h1>Настройки LLM</h1>
-{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-{% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+{% block page %}
 <form class="card" method="post" action="/admin/llm" autocomplete="off">
   <label>Сервис
     <select name="provider">
@@ -40,4 +38,9 @@
   <p class="muted">Проверка отправит выбранному сервису один короткий запрос с сохранёнными настройками. Это может занять до минуты.</p>
   <button class="secondary">Проверить связь</button>
 </form>
+<section class="card compact">
+  <h2>Кэш распознавания</h2>
+  <p class="muted">Одни и те же фото не оплачиваются дважды. Сохранено ответов: {{ cached_answers }}, {{ cached_bytes | size }}.</p>
+  {% if cached_answers %}{{ parts.confirm("/admin/llm/clear-cache", "Очистить кэш", "Очистить кэш? Повторное распознавание тех же фото снова будет платным. Игры не изменятся.") }}{% endif %}
+</section>
 {% endblock %}

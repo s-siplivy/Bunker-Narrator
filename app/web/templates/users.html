@@ -1,0 +1,39 @@
+{% extends "_admin.html" %}
+{% import "_forms.html" as parts %}
+{% block title %}Пользователи{% endblock %}
+{% macro new_password() %}
+<label>Новый пароль, не короче {{ min_length }} символов
+  <input name="password" type="password" autocomplete="new-password" minlength="{{ min_length }}" required>
+</label>
+<label>Пароль ещё раз
+  <input name="repeat" type="password" autocomplete="new-password" required>
+</label>
+{% endmacro %}
+{% block page %}
+<p class="muted">Администратор видит все игры и настройки, остальные — только свои игры.</p>
+{% for account in accounts %}
+<section class="card compact">
+  <h2>{{ account.name }}{% if account.is_admin %} <span class="badge">администратор</span>{% endif %}{% if account.id == user.id %} <span class="badge">это вы</span>{% endif %}</h2>
+  <details>
+    <summary>Сменить пароль</summary>
+    <form class="again" method="post" action="/admin/users/{{ account.id }}/password">
+      <p class="muted">{{ "На других устройствах придётся войти заново." if account.id == user.id else "Пользователю придётся войти заново." }}</p>
+      {{ new_password() }}
+      <button>Сменить пароль</button>
+    </form>
+  </details>
+  {% if account.id != user.id %}
+  {{ parts.confirm("/admin/users/" ~ account.id ~ "/delete", "Удалить пользователя", "Удалить «" ~ account.name ~ "»? Все игры этого пользователя останутся и перейдут к вам.") }}
+  {% endif %}
+</section>
+{% endfor %}
+<form class="card" method="post" action="/admin/users" autocomplete="off">
+  <h2>Новый пользователь</h2>
+  <label>Имя
+    <input name="name" value="{{ name }}" maxlength="{{ max_name }}" autocomplete="off" autocapitalize="none" required>
+  </label>
+  {{ new_password() }}
+  <label class="check"><input name="is_admin" type="checkbox" value="1" {{ "checked" if is_admin }}> Администратор</label>
+  <button>Добавить</button>
+</form>
+{% endblock %}

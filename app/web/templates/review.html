@@ -60,6 +60,7 @@
   </div>
   <p class="form-message" role="alert" hidden></p>
 </form>
+{{ parts.delete_session(session) }}
 <template id="new-person">{{ parts.person("__zone__", "__person__", none, limits) }}</template>
 <template id="new-card">{{ parts.card_row("__prefix__", "__card__", none, limits.MAX_CARD_TEXT) }}</template>
 {% endblock %}

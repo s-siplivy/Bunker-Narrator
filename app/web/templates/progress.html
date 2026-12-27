@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_forms.html" as parts %}
 {% block title %}Игра {{ session.id }}{% endblock %}
 {% block head %}<noscript><meta http-equiv="refresh" content="5"></noscript>{% endblock %}
 {% block content %}
@@ -11,4 +12,5 @@
   </ol>
 </section>
 <p class="muted">Это может занять несколько минут. Страницу можно закрыть: работа продолжится, а игра останется в <a href="/">списке</a>.</p>
+{{ parts.delete_session(session) }}
 {% endblock %}

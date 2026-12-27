@@ -3,8 +3,8 @@
 Private web app for the card game "Bunker": the user photographs the cards, an LLM recognises them
 and writes what happens next, code rolls the dice, and the result is one Russian MP3 with the story.
 Python, FastAPI, server-rendered pages, SQLite; runs in Docker on a Raspberry Pi 5, developed on
-Windows 11. **Current stage: a whole game works, from the photos to the MP3 on the result page; the
-admin area has only the LLM settings.** Update this line and the status in `README.md` as features
+Windows 11. **Current stage: all features work, including the admin area; not released on the Pi
+yet.** Update this line and the status in `README.md` as features
 land.
 
 ## Start here

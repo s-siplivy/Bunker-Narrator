@@ -1,0 +1,17 @@
+{% extends "_admin.html" %}
+{% import "_forms.html" as parts %}
+{% block title %}История{% endblock %}
+{% block page %}
+{% if sessions %}
+<p class="muted">Игр: {{ sessions | length }}, на диске {{ sizes.values() | sum | size }}. Игры хранятся, пока их не удалят.</p>
+{% for session in sessions %}
+<section class="card compact">
+  <h2><a href="/sessions/{{ session.id }}">Игра {{ session.id }}</a> <span class="badge {{ session.status }}">{{ labels[session.status] }}</span></h2>
+  <p class="muted">{{ session.author }} · {{ parts.date(session) }} · {{ sizes[session.id] | size }}</p>
+  {{ parts.delete_session(session, from_history=true) }}
+</section>
+{% endfor %}
+{% else %}
+<p class="card muted">Пока нет ни одной сессии.</p>
+{% endif %}
+{% endblock %}

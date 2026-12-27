@@ -14,7 +14,7 @@ from app.core.db import init_db
 from app.core.security import load_secret
 from app.pipeline.worker import Worker
 from app.speech.model import prefetch_model
-from app.web import admin, login, sessions
+from app.web import admin, admin_users, login, sessions
 from app.web.auth import LoginRequired, redirect_to_login, reject_cross_site
 from app.web.errors import show_error
 from app.web.templating import WEB_DIR
@@ -58,6 +58,7 @@ def create_app() -> FastAPI:
     app.include_router(login.router)
     app.include_router(sessions.router)
     app.include_router(admin.router)
+    app.include_router(admin_users.router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

@@ -39,6 +39,15 @@ def ask_cached[A: BaseModel](
     return answer
 
 
+def cache_size(db_path: Path) -> tuple[int, int]:
+    """Return the number of stored answers and their size in bytes."""
+    with db.connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT count(*), coalesce(sum(length(CAST(answer AS BLOB))), 0) FROM llm_cache"
+        ).fetchone()
+    return row[0], row[1]
+
+
 def clear_cache(db_path: Path) -> None:
     """Forget all stored answers."""
     with db.connect(db_path) as conn:

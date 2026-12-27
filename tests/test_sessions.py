@@ -1,7 +1,6 @@
 """A game in the browser: photos, review, generation, errors, restarts and access rights."""
 
 import json
-import re
 from io import BytesIO
 from random import Random
 from threading import Event
@@ -9,7 +8,6 @@ from threading import Event
 import pytest
 import soundfile
 from fastapi.testclient import TestClient
-from PIL import Image
 
 from app.core import db
 from app.core.config import load_config
@@ -19,28 +17,11 @@ from app.llm.demo import DemoProvider
 from app.llm.errors import UnavailableError
 from app.llm.schemas import AssessmentInput, ChapterInput, FinalAssessmentInput, TeamAnswer
 from app.main import create_app
-from app.pipeline.photos import store_photo
 from app.pipeline.state import SessionState
 from app.pipeline.worker import Worker
 from app.speech.errors import SpeechError
-
-PASSWORD = "correct horse"
-
-
-def picture(color: str = "white", size: tuple[int, int] = (60, 40)) -> bytes:
-    """A small JPEG."""
-    buffer = BytesIO()
-    Image.new("RGB", size, color).save(buffer, "JPEG")
-    return buffer.getvalue()
-
-
-def files(**zones: int) -> list[tuple[str, tuple[str, bytes, str]]]:
-    """Form files: the given number of photos for each zone."""
-    return [
-        (f"{zone}.photos", (f"{zone}{index}.jpg", picture(), "image/jpeg"))
-        for zone, count in zones.items()
-        for index in range(count)
-    ]
+from app.web.sessions import _add_photos
+from tests.games import PASSWORD, files, review_form, send, start, stored, work
 
 
 @pytest.fixture
@@ -50,51 +31,6 @@ def client(client: TestClient) -> TestClient:
     client.post("/admin/llm", data={"provider": "demo"})
     client.app.state.worker = Worker(load_config(), client.app.state.secret, Random(3))
     return client
-
-
-def work(client: TestClient) -> None:
-    """Do everything that waits for the worker."""
-    client.app.state.worker.run_pending()
-
-
-def stored(session_id: int = 1) -> tuple[Status, SessionState]:
-    """Status and state as they are saved."""
-    with db.connect(load_config().db_path) as conn:
-        row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
-    return Status(row["status"]), SessionState.model_validate_json(row["state"])
-
-
-def start(client: TestClient, form: dict[str, str] | None = None, **zones: int) -> str:
-    """Create a session, let the photos be recognised and return the review page."""
-    page = client.post(
-        "/sessions", data=form or {}, files=files(**(zones or {"scenario": 1, "main": 2}))
-    )
-    assert page.url.path == "/sessions/1", page.text
-    work(client)
-    return client.get("/sessions/1").text
-
-
-def review_form(html: str) -> dict[str, str]:
-    """The fields of the review page as a browser would send them."""
-    html = html.split("<template")[0]
-    form = {}
-    for tag in re.findall(r"<input[^>]*>", html):
-        name, value = re.search(r'name="([^"]+)"', tag), re.search(r'value="([^"]*)"', tag)
-        if 'type="file"' in tag or ('type="checkbox"' in tag and "checked" not in tag):
-            continue
-        form[name[1]] = value[1] if value else ""
-    form |= dict(re.findall(r'<textarea name="([^"]+)"[^>]*>([^<]*)</textarea>', html))
-    for name, options in re.findall(r'<select name="([^"]+)">(.*?)</select>', html, re.S):
-        chosen = re.search(r'value="([^"]+)" selected', options)
-        form[name] = (chosen or re.search(r'value="([^"]+)"', options))[1]
-    return form
-
-
-def send(client: TestClient, form: dict[str, str], action: str, **zones: int):
-    """Press a button on the review page."""
-    return client.post(
-        "/sessions/1/review", data=form | {"action": action}, files=files(**zones) or None
-    )
 
 
 # --- A whole game
@@ -481,13 +417,13 @@ def test_change_while_photos_are_stored_keeps_the_edits(
     form = review_form(start(client))
     other_tab = TestClient(client.app, cookies=client.cookies)
 
-    def store_slowly(upload, directory) -> str:
-        monkeypatch.setattr("app.web.sessions.store_photo", store_photo)
+    def add_late(*args) -> None:
+        monkeypatch.setattr("app.web.sessions._add_photos", _add_photos)
         send(other_tab, form | {"catastrophe": "Другая вкладка"}, "recognize.main", main=1)
         work(client)
-        return store_photo(upload, directory)
+        _add_photos(*args)
 
-    monkeypatch.setattr("app.web.sessions.store_photo", store_slowly)
+    monkeypatch.setattr("app.web.sessions._add_photos", add_late)
     page = send(client, form | {"catastrophe": "Мои правки"}, "recognize.main", main=2)
 
     assert page.status_code == 409
@@ -525,6 +461,17 @@ def test_form_sent_twice_creates_one_session(client: TestClient) -> None:
         assert conn.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
 
 
+def test_form_can_be_sent_again_after_a_bad_photo(client: TestClient) -> None:
+    form = {"form_key": "same"}
+    bad = [("main.photos", ("notes.txt", b"hello", "image/jpeg"))]
+    assert client.post("/sessions", data=form, files=bad).status_code == 400
+
+    page = client.post("/sessions", data=form, files=files(main=1))
+    assert page.status_code == 200 and "Читаю карточки" in page.text
+    work(client)
+    assert stored(2)[0] == Status.REVIEW
+
+
 @pytest.mark.parametrize(
     ("form", "photos", "message"),
     [
@@ -545,6 +492,7 @@ def test_bad_new_session(
     assert page.status_code == 400
     assert message in page.text and "Не потеряй" in page.text
     assert "Пока нет ни одной сессии" in client.get("/").text
+    work(client)
     assert not list((data_dir / "sessions").glob("*"))
 
 

@@ -1,4 +1,4 @@
-{# Parts of the forms of a session. #}
+{# Parts that several pages share. #}
 
 {% macro errors(errors) %}
 {% if errors %}
@@ -6,6 +6,16 @@
   {% for error in errors %}<p>{{ error }}</p>{% endfor %}
 </div>
 {% endif %}
+{% endmacro %}
+
+{% macro length_select(lengths, chosen) %}
+<label>Длина истории
+  <select name="length">
+    {% for key, length in lengths.items() %}
+    <option value="{{ key }}" {{ "selected" if key == chosen }}>{{ length.label }}</option>
+    {% endfor %}
+  </select>
+</label>
 {% endmacro %}
 
 {% macro story_options(state, tones, lengths, max_wishes) %}
@@ -16,36 +26,56 @@
     {% endfor %}
   </select>
 </label>
-<label>Длина истории
-  <select name="length">
-    {% for key, length in lengths.items() %}
-    <option value="{{ key }}" {{ "selected" if key == state.length }}>{{ length.label }}</option>
-    {% endfor %}
-  </select>
-</label>
+{{ length_select(lengths, state.length) }}
 <label>Пожелания
   <textarea name="wishes" rows="3" maxlength="{{ max_wishes }}" placeholder="Необязательно. Можно надиктовать с клавиатуры телефона.">{{ state.wishes }}</textarea>
 </label>
 {% endmacro %}
 
+{% macro setting_fields(labels, ranges, values, standard={}) %}
+<div class="settings">
+  {% for name, label in labels.items() %}
+  <label>{{ label }}
+    <input name="setting.{{ name }}" type="number" inputmode="numeric" min="{{ ranges[name][0] }}" max="{{ ranges[name][1] }}" value="{{ values[name] }}" placeholder="{{ standard[name] }}">
+  </label>
+  {% endfor %}
+  <label>Персонажи могут погибнуть
+    <select name="setting.characters_can_die">
+      <option value="yes">Да</option>
+      <option value="no" {{ "selected" if values.characters_can_die == "no" }}>Нет</option>
+    </select>
+  </label>
+</div>
+{% endmacro %}
+
 {% macro game_settings(labels, ranges, values) %}
 <details>
   <summary>Настройки игры</summary>
-  <div class="settings">
-    {% for name, label in labels.items() %}
-    <label>{{ label }}
-      <input name="setting.{{ name }}" type="number" inputmode="numeric" min="{{ ranges[name][0] }}" max="{{ ranges[name][1] }}" value="{{ values[name] }}">
-    </label>
-    {% endfor %}
-    <label>Персонажи могут погибнуть
-      <select name="setting.characters_can_die">
-        <option value="yes">Да</option>
-        <option value="no" {{ "selected" if values.characters_can_die == "no" }}>Нет</option>
-      </select>
-    </label>
-  </div>
+  {{ setting_fields(labels, ranges, values) }}
 </details>
 {% endmacro %}
+
+{# The question comes first and works without JavaScript. #}
+{% macro confirm(action, label, question) %}
+<details class="danger">
+  <summary>{{ label }}</summary>
+  <form class="again" method="post" action="{{ action }}">
+    <p>{{ question }}</p>
+    {{ caller() if caller }}
+    <button>{{ label }}</button>
+  </form>
+</details>
+{% endmacro %}
+
+{% macro delete_session(session, from_history=false) %}
+{% call confirm("/sessions/" ~ session.id ~ "/delete", "Удалить игру", "Удалить игру " ~ session.id ~ " вместе с фото, историей и MP3? Вернуть её будет нельзя.") %}
+{% if from_history %}<input type="hidden" name="from_history" value="1">{% endif %}
+{% endcall %}
+{% endmacro %}
+
+{% macro date(session) %}
+<time datetime="{{ session.created_at | replace(' ', 'T') }}Z">{{ session.created_at[:10] }}</time>
+{%- endmacro %}
 
 {% macro photo_input(zone, label, max_photos) %}
 <div class="photo-input" data-photos data-max="{{ max_photos }}">

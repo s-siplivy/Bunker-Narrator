@@ -4,8 +4,8 @@ A private web app for the card game "Bunker". After the players choose who enter
 app reads photos of the cards, invents what happens next, rolls the dice and tells the story in
 Russian, as an MP3 with voices and sound effects.
 
-**Status: playable.** The admin area has only the LLM settings so far, and the speed on a Raspberry
-Pi has not been measured yet.
+**Status: all features work.** The app has not been released on a Raspberry Pi yet, and the speed there
+has not been measured.
 
 ## Play
 
@@ -16,6 +16,21 @@ Pi has not been measured yet.
 3. Check the recognised cards, correct them and start the story. It runs in the background; the page
    can be closed. If a stage fails, the page offers to continue from it, with the same dice rolls.
 4. Listen to the MP3 on the page or download it. The text is below it.
+
+## Settings
+
+"Настройки" is for admins only:
+
+- LLM service, models and keys, and the cache of recognised photos.
+- Extra instructions for events, assessment and stories. Every stage uses those that are saved when it
+  starts, so they also reach a game that is already running.
+- Defaults of a new game: length and rules. Existing games keep their own values.
+- Users. The games of a deleted user go to the admin who deletes the account. Nobody can delete their
+  own account, so an admin always remains.
+- History of all games with their size on disk.
+
+Games are kept until somebody deletes them; users can delete their own at the bottom of the game's
+page. The files go as soon as the background worker has finished its current stage.
 
 ## Voice
 

@@ -1,7 +1,6 @@
 """Pages of the game sessions: list, new game, review, progress and result."""
 
 import secrets
-import shutil
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -12,6 +11,7 @@ from starlette.datastructures import FormData, UploadFile
 from app.core import db, sessions
 from app.core.config import Config
 from app.core.sessions import Session, Status
+from app.core.settings import load_settings
 from app.core.users import User
 from app.llm.tones import TONES
 from app.pipeline.generation import (
@@ -21,8 +21,9 @@ from app.pipeline.generation import (
     planned_stages,
 )
 from app.pipeline.lengths import LENGTHS
-from app.pipeline.photos import PhotoError, store_photo
+from app.pipeline.photos import PhotoError, directory_lock, store_photo
 from app.pipeline.recognition import next_zone
+from app.pipeline.settings import NEW_GAME_SECTION, NewGameDefaults
 from app.pipeline.state import SessionState, Zone, ZonePhotos, load_state
 from app.web import forms
 from app.web.auth import CurrentUser
@@ -58,13 +59,13 @@ def session_list(request: Request, user: CurrentUser) -> Response:
 @router.get("/sessions/new")
 def new_page(request: Request, user: CurrentUser) -> Response:
     """Show the form of a new game."""
-    return _new_page(request, user, SessionState())
+    return _new_page(request, user, _new_state(request))
 
 
 @router.post("/sessions", max_body_size=forms.MAX_UPLOAD_BYTES)
 def create(request: Request, user: CurrentUser, form: UploadForm) -> Response:
     """Create a session, store its photos and start the recognition."""
-    state = SessionState()
+    state = _new_state(request)
     errors = forms.read_options(state, form)
     uploads, photo_errors = forms.read_photos(form)
     errors += photo_errors
@@ -81,13 +82,13 @@ def create(request: Request, user: CurrentUser, form: UploadForm) -> Response:
     if session is None or not is_new:
         return _to_session(session_id)
     try:
-        _add_photos(state, uploads, _config(request).session_dir(session_id))
+        _add_photos(request, user, session_id, state, uploads)
         with db.connect(db_path) as conn:
             sessions.save_session(conn, session, Status.RECOGNIZING, state.model_dump_json())
     except BaseException as error:
         with db.connect(db_path) as conn:
             sessions.delete_session(conn, session_id)
-        shutil.rmtree(_config(request).session_dir(session_id), ignore_errors=True)
+        request.app.state.worker.wake()
         if isinstance(error, PhotoError):
             return _new_page(request, user, state, form, [str(error)])
         raise
@@ -151,7 +152,7 @@ def review(request: Request, user: CurrentUser, session_id: int, form: UploadFor
     old_files = [name for chosen in uploads for name in state.photos[chosen].files]
     if zone and action == "recognize" and not errors:
         try:
-            _add_photos(state, uploads, directory)
+            _add_photos(request, user, session_id, state, uploads)
             status = Status.RECOGNIZING
         except PhotoError as error:
             errors.append(str(error))
@@ -206,6 +207,18 @@ def edit_again(request: Request, user: CurrentUser, session_id: int) -> Response
     return _to_session(session_id)
 
 
+@router.post("/sessions/{session_id}/delete")
+def delete(
+    request: Request, user: CurrentUser, session_id: int, from_history: FormText = ""
+) -> Response:
+    """Delete a session with its files, whatever its status is."""
+    session = _find(request, user, session_id)
+    with db.connect(_config(request).db_path) as conn:
+        sessions.delete_session(conn, session.id)
+    request.app.state.worker.wake()
+    return RedirectResponse("/admin/sessions" if from_history else "/", status_code=303)
+
+
 @router.get("/sessions/{session_id}/photos/{name}")
 def photo(request: Request, user: CurrentUser, session_id: int, name: str) -> Response:
     """Serve a photo to those who may see the session."""
@@ -236,21 +249,29 @@ def audio(request: Request, user: CurrentUser, session_id: int) -> Response:
 
 
 def _add_photos(
-    state: SessionState, uploads: dict[Zone, list[UploadFile]], directory: Path
+    request: Request,
+    user: User,
+    session_id: int,
+    state: SessionState,
+    uploads: dict[Zone, list[UploadFile]],
 ) -> None:
     """Store new photos and mark their zones for recognition. All or nothing: raises PhotoError."""
+    directory = _config(request).session_dir(session_id)
     stored: dict[Zone, list[str]] = {}
-    try:
-        for zone, files in uploads.items():
-            stored[zone] = []
-            for file in files:
-                try:
-                    stored[zone].append(store_photo(file.file, directory))
-                except PhotoError as error:
-                    raise PhotoError(f"{ZONE_LABELS[zone]}, {file.filename}: {error}.") from None
-    except BaseException:
-        _delete_photos(directory, [name for names in stored.values() for name in names])
-        raise
+    with directory_lock:
+        _find(request, user, session_id)  # a deleted session must not get a new directory
+        try:
+            for zone, files in uploads.items():
+                stored[zone] = []
+                for file in files:
+                    try:
+                        stored[zone].append(store_photo(file.file, directory))
+                    except PhotoError as error:
+                        message = f"{ZONE_LABELS[zone]}, {file.filename}: {error}."
+                        raise PhotoError(message) from None
+        except BaseException:
+            _delete_photos(directory, [name for names in stored.values() for name in names])
+            raise
     for zone, names in stored.items():
         state.photos[zone] = ZonePhotos(files=names, pending=True)
 
@@ -262,6 +283,12 @@ def _delete_photos(directory: Path, names: list[str]) -> None:
 
 def _config(request: Request) -> Config:
     return request.app.state.config
+
+
+def _new_state(request: Request) -> SessionState:
+    with db.connect(_config(request).db_path) as conn:
+        defaults = load_settings(conn, request.app.state.secret, NEW_GAME_SECTION, NewGameDefaults)
+    return SessionState(length=defaults.length, settings=defaults.settings)
 
 
 def _find(request: Request, user: User, session_id: int) -> Session:
@@ -352,7 +379,7 @@ def _form_context(
         "zones": ZONE_LABELS,
         "setting_labels": forms.NUMBER_LABELS,
         "setting_limits": forms.number_limits(),
-        "setting_values": forms.setting_values(state, form),
+        "setting_values": forms.setting_values(state.settings, form),
         "limits": forms,
     }
 
