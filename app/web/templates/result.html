@@ -12,6 +12,13 @@
 {% endmacro %}
 {% block content %}
 <h1>Игра {{ session.id }}</h1>
+{% if state.audio_file %}
+{% set audio = "/sessions/" ~ session.id ~ "/" ~ state.audio_file %}
+<section class="card">
+  <audio controls preload="metadata" src="{{ audio }}"></audio>
+  <p><a class="button" href="{{ audio }}" download>Скачать MP3</a></p>
+</section>
+{% endif %}
 <details class="card">
   <summary>Катастрофа, бункер и команды</summary>
   <h3>Катастрофа</h3>

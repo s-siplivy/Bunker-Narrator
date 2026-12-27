@@ -18,6 +18,7 @@ from app.game.models import (
 from app.game.settings import GameSettings
 from app.llm.schemas import ChapterAnswer
 from app.llm.tones import DEFAULT_TONE
+from app.pipeline.lengths import DEFAULT_LENGTH
 from app.speech.voices import Voice
 
 
@@ -47,6 +48,7 @@ class SessionState(BaseModel):
     """The input of a game and the results of its stages. New fields need a default."""
 
     tone: str = DEFAULT_TONE
+    length: str = DEFAULT_LENGTH
     wishes: str = ""
     settings: GameSettings = GameSettings()
     photos: dict[Zone, ZonePhotos] = {zone: ZonePhotos() for zone in Zone}
@@ -69,6 +71,7 @@ class SessionState(BaseModel):
     final: CheckResult | None = None
     voices: dict[str, Voice] = {}  # by character id
     chapters: dict[str, ChapterAnswer] = {}  # "main", "reserve" and "final"
+    audio_file: str = ""  # name in the directory of the session
 
     def team(self, zone: Zone) -> Team:
         """Return the team of a zone."""

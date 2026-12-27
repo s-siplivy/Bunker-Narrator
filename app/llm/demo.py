@@ -3,6 +3,7 @@
 The answers fit the data of the request, so a whole game can run on them.
 """
 
+import re
 from typing import Any
 
 from pydantic import BaseModel
@@ -313,26 +314,39 @@ FINAL_EVENT = FinalEventAnswer(
 def _events(data: EventsInput) -> EventsAnswer:
     has_reserve = data.reserve_event_count > 0
     return EventsAnswer(
-        main_events=_take(MAIN_EVENTS, data.main_event_count),
+        main_events=_take(MAIN_EVENTS, data.main_event_count, data.description_words),
         reserve_shelter=(
             "Резервный бункер оказался старым подвалом под разрушенным заводом. Здесь тесно, сыро"
             " и холодно, а припасов хватит на пару месяцев."
         )
         if has_reserve
         else "",
-        reserve_events=_take(RESERVE_EVENTS, data.reserve_event_count),
-        final_event=FINAL_EVENT,
+        reserve_events=_take(RESERVE_EVENTS, data.reserve_event_count, data.description_words),
+        final_event=FINAL_EVENT.model_copy(
+            update={"description": _shorten(FINAL_EVENT.description, data.description_words)}
+        ),
     )
 
 
-def _take(pool: tuple[EventAnswer, ...], count: int) -> list[EventAnswer]:
+def _take(pool: tuple[EventAnswer, ...], count: int, words: int) -> list[EventAnswer]:
     events = []
     for index in range(count):
         event = pool[index % len(pool)]
+        event = event.model_copy(update={"description": _shorten(event.description, words)})
         if index >= len(pool):
             event = event.model_copy(update={"title": f"Снова беда: {event.title.lower()}"})
         events.append(event)
     return events
+
+
+def _shorten(text: str, words: int) -> str:
+    """Keep the first sentences that fit, at least one."""
+    first, *others = re.split(r"(?<=[.!?]) ", text)
+    for sentence in others:
+        if len(f"{first} {sentence}".split()) > words:
+            break
+        first = f"{first} {sentence}"
+    return first
 
 
 # --- Assessment
@@ -414,6 +428,23 @@ QUOTES = {
     "failure": ("Мы ещё пожалеем об этом.", "Простите меня. Я надеялся на лучшее."),
     "critical_failure": ("Все назад! Быстро!", "Нет, только не это!"),
 }
+# Added until an event has the length that was asked for; they fit every outcome.
+FILLERS = (
+    "За стеной глухо ворочался ветер, и с потолка сыпалась мелкая бетонная пыль. Каждый старался не"
+    " смотреть на часы, но стрелки всё равно бежали слишком быстро.",
+    "Кто-то предложил всё бросить и просто ждать. Ему не ответили. В таких местах быстро понимаешь,"
+    " что ожидание обходится дороже любой ошибки.",
+    "Свет фонаря дрожал на мокрых стенах. Инструменты передавали из рук в руки, говорили шёпотом и"
+    " прислушивались к каждому звуку из темноты.",
+    "Прошёл час, за ним второй. Чай в кружках давно остыл, а спор всё не кончался, и у каждого был"
+    " свой единственно верный план.",
+    "Потом все вспоминали эту ночь по-разному. Но в одном рассказы сходились: никто не остался в"
+    " стороне, и никто не спал до самого утра.",
+    "Наверху по-прежнему шёл серый снег. Он засыпал дороги, крыши и следы, будто мир хотел поскорее"
+    " забыть всех, кто остался под землёй.",
+    "Они знали друг друга всего несколько недель, а казалось, что целую жизнь. Беда быстро учит"
+    " читать по глазам и понимать с полуслова.",
+)
 FEMALE_QUOTES = {"Простите меня. Я надеялся на лучшее.": "Простите меня. Я надеялась на лучшее."}
 
 
@@ -421,10 +452,14 @@ def _chapter(data: ChapterInput) -> ChapterAnswer:
     people = {c.id: c for c in data.characters}
     living = dict(people)
     events = []
+    fillers = 0
     for index, event in enumerate(data.events):
         actors = [living[i] for i in event.participants if i in living]
         actor = (actors or _rotate(list(living.values()), index) or [None])[0]
         lines = _event_lines(event, index, actor, people)
+        while _count_words(lines) + 15 < data.words_per_event:
+            lines.insert(-1, _narrate(FILLERS[fillers % len(FILLERS)]))
+            fillers += 1
         if event.died:
             living.pop(event.died, None)
         if data.bunker_lost and event is data.events[-1]:
@@ -435,6 +470,10 @@ def _chapter(data: ChapterInput) -> ChapterAnswer:
         epilogue=_epilogue(data) if data.write_epilogue else [],
         summary=_summary(data),
     )
+
+
+def _count_words(lines: list[StoryLine]) -> int:
+    return sum(len(line.text.split()) for line in lines)
 
 
 def _event_lines(

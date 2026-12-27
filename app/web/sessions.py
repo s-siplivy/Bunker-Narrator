@@ -14,7 +14,13 @@ from app.core.config import Config
 from app.core.sessions import Session, Status
 from app.core.users import User
 from app.llm.tones import TONES
-from app.pipeline.generation import next_stage, planned_stages
+from app.pipeline.generation import (
+    AUDIO_FILE,
+    is_story_unfinished,
+    next_stage,
+    planned_stages,
+)
+from app.pipeline.lengths import LENGTHS
 from app.pipeline.photos import PhotoError, store_photo
 from app.pipeline.recognition import next_zone
 from app.pipeline.state import SessionState, Zone, ZonePhotos, load_state
@@ -98,14 +104,16 @@ def session_page(
     state = load_state(session)
     if session.status == Status.REVIEW:
         return _review_page(request, user, session, state, notice="Сохранено." if saved else "")
-    context: dict[str, Any] = {"session": session, "state": state, "tones": TONES}
+    context: dict[str, Any] = {"session": session, "state": state}
     if session.status == Status.FAILED:
-        context |= {"stage": next_stage(state), "max_wishes": forms.MAX_WISHES}
+        context |= {"stage": next_stage(state), "is_story_unfinished": is_story_unfinished(state)}
+        context |= {"tones": TONES, "lengths": LENGTHS, "max_wishes": forms.MAX_WISHES}
         return _page(request, user, "failed.html", context)
     if session.status == Status.DONE:
         context |= {"chapters": describe_game(state), "zones": ZONE_LABELS}
         return _page(request, user, "result.html", context)
-    context |= {"steps": _steps(session, state)}
+    steps = _steps(session, state, request.app.state.worker.progress(session_id))
+    context |= {"steps": steps}
     return _page(request, user, "progress.html", context)
 
 
@@ -173,13 +181,15 @@ def retry(
     user: CurrentUser,
     session_id: int,
     tone: FormText = "",
+    length: FormText = "",
     wishes: FormText = "",
 ) -> Response:
     """Continue a failed generation from the stage that failed."""
     session = _find(request, user, session_id)
     if session.status == Status.FAILED:
         state = load_state(session)
-        forms.read_story_options(state, tone, wishes)
+        if is_story_unfinished(state):
+            forms.read_story_options(state, tone, length, wishes)
         state.error = ""
         _save(request, session, Status.GENERATING, state)
     return _to_session(session_id)
@@ -207,6 +217,21 @@ def photo(request: Request, user: CurrentUser, session_id: int, name: str) -> Re
         _config(request).session_dir(session_id) / name,
         media_type="image/jpeg",
         headers={"Cache-Control": "private, max-age=604800, immutable"},
+    )
+
+
+@router.get(f"/sessions/{{session_id}}/{AUDIO_FILE}")
+def audio(request: Request, user: CurrentUser, session_id: int) -> Response:
+    """Serve the MP3 to those who may see the session. Players ask for it in ranges."""
+    state = load_state(_find(request, user, session_id))
+    if not state.audio_file:
+        raise HTTPException(404)
+    return FileResponse(
+        _config(request).session_dir(session_id) / state.audio_file,
+        media_type="audio/mpeg",
+        filename=f"Бункер, игра {session_id}.mp3",
+        content_disposition_type="inline",
+        headers={"Cache-Control": "private, no-cache"},
     )
 
 
@@ -259,8 +284,11 @@ def _to_session(session_id: int, query: str = "") -> Response:
     return RedirectResponse(f"/sessions/{session_id}{query}", status_code=303)
 
 
-def _steps(session: Session, state: SessionState) -> list[dict[str, str]]:
-    """List the stages for the progress page; state is "done", "now" or "later"."""
+def _steps(session: Session, state: SessionState, progress: str) -> list[dict[str, str]]:
+    """List the stages for the progress page; state is "done", "now" or "later".
+
+    progress says how far the current stage is, if it is known.
+    """
     if session.status == Status.UPLOADING:
         return [{"label": "Сохраняю фото", "state": "now"}]
     if session.status == Status.RECOGNIZING:
@@ -275,7 +303,11 @@ def _steps(session: Session, state: SessionState) -> list[dict[str, str]]:
         current = stage.name if stage else None
         steps = [(s.name, s.label, s.name in state.completed) for s in planned_stages(state)]
     return [
-        {"label": label, "state": "done" if done else "now" if key == current else "later"}
+        {
+            "label": label,
+            "state": "done" if done else "now" if key == current else "later",
+            "detail": progress if key == current else "",
+        }
         for key, label, done in steps
     ]
 
@@ -316,6 +348,7 @@ def _form_context(
         "state": state,
         "errors": errors or [],
         "tones": TONES,
+        "lengths": LENGTHS,
         "zones": ZONE_LABELS,
         "setting_labels": forms.NUMBER_LABELS,
         "setting_limits": forms.number_limits(),

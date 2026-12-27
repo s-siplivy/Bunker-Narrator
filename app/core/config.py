@@ -27,6 +27,11 @@ class Config:
         """Generated secret, used when BUNKER_SECRET_KEY is not set."""
         return self.data_dir / "secret.key"
 
+    @property
+    def models_dir(self) -> Path:
+        """Voice models, downloaded by the app."""
+        return self.data_dir / "models"
+
     def session_dir(self, session_id: int) -> Path:
         """Files of one game session."""
         return self.data_dir / "sessions" / str(session_id)

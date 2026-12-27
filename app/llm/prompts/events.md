@@ -35,8 +35,8 @@ $tone
   decision: do not tell or hint how it ends, and do not say what the group does.
 - You do not know the people. Do not mention professions, names or abilities, and do not write
   events that only one profession can solve.
-- `title`: two to five words. `description`: two or three sentences, up to 45 words, ready to be
-  read aloud by a narrator.
+- `title`: two to five words. `description`: one to three sentences, up to `description_words` words,
+  ready to be read aloud by a narrator.
 
 ## Rewards
 

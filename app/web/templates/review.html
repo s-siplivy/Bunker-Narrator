@@ -51,7 +51,7 @@
   {% endfor %}
   <section class="card">
     <h2>История</h2>
-    {{ parts.story_options(state, tones, limits.MAX_WISHES) }}
+    {{ parts.story_options(state, tones, lengths, limits.MAX_WISHES) }}
     {{ parts.game_settings(setting_labels, setting_limits, setting_values) }}
   </section>
   <div class="actions">

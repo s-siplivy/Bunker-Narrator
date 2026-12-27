@@ -26,6 +26,7 @@ from app.llm.settings import SECTION, LlmSettings, create_provider
 from app.pipeline.generation import Tools, next_stage
 from app.pipeline.recognition import next_zone, recognize_zone
 from app.pipeline.state import SessionState, load_state
+from app.speech.errors import SpeechError
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ class Worker:
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
+        self._progress = (0, "")  # session id and how far its stage is
 
     def start(self) -> None:
         """Start the thread. It begins with the sessions that an earlier run left unfinished."""
@@ -66,6 +68,11 @@ class Worker:
     def wake(self) -> None:
         """Tell the worker that a session got a working status."""
         self._wake.set()
+
+    def progress(self, session_id: int) -> str:
+        """Tell in Russian how far the running stage of a session is; empty if it does not say."""
+        current, text = self._progress
+        return text if current == session_id else ""
 
     def run_pending(self) -> None:
         """Run stages until no session needs work."""
@@ -132,13 +139,27 @@ class Worker:
         if stage:
             try:
                 _check_attempts(session)
-                stage.run(state, Tools(self._provider, self._rng))
+                stage.run(state, self._tools(session))
             except Exception as error:
                 state = load_state(session)  # without half-made changes
                 state.error = _explain(error, session, stage.name)
                 return Status.FAILED, state
+            finally:
+                self._progress = (0, "")
             state.completed.append(stage.name)
         return (Status.GENERATING if next_stage(state) else Status.DONE), state
+
+    def _tools(self, session: Session) -> Tools:
+        def report(text: str) -> None:
+            self._progress = (session.id, text)
+
+        return Tools(
+            provider=self._provider,
+            rng=self._rng,
+            directory=self._config.session_dir(session.id),
+            models_dir=self._config.models_dir,
+            report=report,
+        )
 
     def _provider(self) -> Provider:
         # Read again for every stage, so that a retry uses a corrected key.
@@ -158,7 +179,7 @@ def _check_attempts(session: Session) -> None:
 
 def _explain(error: Exception, session: Session, stage: str) -> str:
     """Return a Russian text that is safe to show; log what it hides."""
-    if isinstance(error, LlmError):
+    if isinstance(error, LlmError | SpeechError):
         return str(error)
     if isinstance(error, _InterruptedError):
         return INTERRUPTED

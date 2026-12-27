@@ -65,7 +65,11 @@ def events_answer(main: int, reserve: int = 0) -> dict[str, Any]:
 
 
 EVENTS = EventsInput(
-    catastrophe="Зима", main_shelter="Бункер", main_event_count=2, reserve_event_count=0
+    catastrophe="Зима",
+    main_shelter="Бункер",
+    main_event_count=2,
+    reserve_event_count=0,
+    description_words=30,
 )
 
 

@@ -7,6 +7,7 @@ from random import Random
 from threading import Event
 
 import pytest
+import soundfile
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -21,6 +22,7 @@ from app.main import create_app
 from app.pipeline.photos import store_photo
 from app.pipeline.state import SessionState
 from app.pipeline.worker import Worker
+from app.speech.errors import SpeechError
 
 PASSWORD = "correct horse"
 
@@ -99,8 +101,13 @@ def send(client: TestClient, form: dict[str, str], action: str, **zones: int):
 
 
 @pytest.mark.parametrize("reserve", [0, 1])
-def test_full_game(client: TestClient, reserve: int) -> None:
-    form = {"tone": "epic", "wishes": "Больше собак", "setting.events_per_bunker": "2"}
+def test_full_game(client: TestClient, data_dir, reserve: int) -> None:
+    form = {
+        "tone": "epic",
+        "length": "brief",
+        "wishes": "Больше собак",
+        "setting.events_per_bunker": "2",
+    }
     html = start(client, form, scenario=1, main=2, reserve=reserve)
     assert "Проверьте карточки" in html and "Ядерная зима" in html
     assert ("скалолазание" in html) == bool(reserve)  # only the reserve team has the actress
@@ -111,7 +118,7 @@ def test_full_game(client: TestClient, reserve: int) -> None:
 
     status, state = stored()
     assert status == Status.DONE and not state.error
-    assert (state.tone, state.wishes) == ("epic", "Больше собак")
+    assert (state.tone, state.length, state.wishes) == ("epic", "brief", "Больше собак")
     assert len(state.main_events) == 2 and bool(state.simulation.reserve) == bool(reserve)
     assert set(state.voices) == {c.id for c in state.main.characters + state.reserve.characters}
 
@@ -126,6 +133,9 @@ def test_full_game(client: TestClient, reserve: int) -> None:
     assert photo in page
     assert client.get(photo).headers["content-type"] == "image/jpeg"
     assert "Готова" in client.get("/").text
+    # The photos and the MP3, nothing temporary.
+    names = {name for zone in state.photos.values() for name in zone.files}
+    assert {path.name for path in (data_dir / "sessions" / "1").iterdir()} == names | {"story.mp3"}
 
 
 def test_lost_game_has_an_epilogue_and_no_final(client: TestClient) -> None:
@@ -164,6 +174,71 @@ def test_unknown_gender_follows_the_voice(
         name: voice.gender for name, voice in voices.items()
     }
     assert len(set(voices.values())) == 4
+
+
+# --- Audio
+
+
+def test_player_gets_the_mp3_in_ranges(client: TestClient) -> None:
+    send(client, review_form(start(client)), "confirm")
+    assert client.get("/sessions/1/story.mp3").status_code == 404
+    work(client)
+
+    assert (
+        '<audio controls preload="metadata" src="/sessions/1/story.mp3">'
+        in client.get("/sessions/1").text
+    )
+    whole = client.get("/sessions/1/story.mp3")
+    assert whole.headers["content-type"] == "audio/mpeg"
+    assert whole.headers["accept-ranges"] == "bytes"
+    assert soundfile.info(BytesIO(whole.content)).duration > 60
+    part = client.get("/sessions/1/story.mp3", headers={"Range": "bytes=1000-1999"})
+    assert part.status_code == 206 and part.content == whole.content[1000:2000]
+
+
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [(SpeechError("Нет голоса."), "Нет голоса."), (RuntimeError("secret"), "Внутренняя ошибка")],
+)
+def test_failed_audio_is_retried_without_the_llm(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, data_dir, error: Exception, shown: str
+) -> None:
+    send(client, review_form(start(client)) | {"tone": "epic"}, "confirm")
+    reports = []
+
+    def fail(items, say, path, report) -> None:
+        path.write_bytes(b"half")
+        report(12, 60)
+        reports.append(client.get("/sessions/1").text)
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr("app.pipeline.generation.record", fail)
+        work(client)
+    status, before = stored()
+    page = client.get("/sessions/1").text
+    assert "Озвучиваю историю: 12 из 60…" in reports[0]
+    assert status == Status.FAILED and shown in page and "secret" not in page
+    assert "Тон истории" not in page  # the story is written, so the options are useless
+    assert not list((data_dir / "sessions" / "1").glob("story*"))
+
+    monkeypatch.setattr(DemoProvider, "complete", lambda self, request: pytest.fail("LLM call"))
+    client.post("/sessions/1/retry")
+    work(client)
+    status, after = stored()
+    assert status == Status.DONE and after.audio_file and after.tone == "epic"
+    assert after.chapters == before.chapters and after.simulation == before.simulation
+
+
+def test_session_of_an_older_version(client: TestClient) -> None:
+    send(client, review_form(start(client)), "confirm")
+    work(client)
+    with db.connect(load_config().db_path) as conn:
+        conn.execute("UPDATE sessions SET state = json_remove(state, '$.audio_file', '$.length')")
+
+    page = client.get("/sessions/1")
+    assert page.status_code == 200 and "Эпилог" in page.text and "<audio" not in page.text
+    assert client.get("/sessions/1/story.mp3").status_code == 404
 
 
 # --- Errors and restarts
@@ -497,8 +572,12 @@ def test_unexpected_error_has_a_page_and_no_details(client: TestClient) -> None:
 
 
 def test_users_see_only_their_own_sessions(client: TestClient) -> None:
-    start(client)
+    html = start(client)
     photo = f"/sessions/1/photos/{stored()[1].photos['main'].files[0]}"
+    send(client, review_form(html), "confirm")
+    work(client)
+    audio = "/sessions/1/story.mp3"
+    assert client.get(audio).status_code == 200
     with db.connect(load_config().db_path) as conn:
         conn.execute(
             "INSERT INTO users (name, password_hash, is_admin, login_key)"
@@ -506,13 +585,13 @@ def test_users_see_only_their_own_sessions(client: TestClient) -> None:
             (hash_password(PASSWORD),),
         )
     other = TestClient(client.app)
-    assert other.get(photo).url.path == "/login"
+    assert other.get(photo).url.path == other.get(audio).url.path == "/login"
     assert other.post("/sessions", files=files(main=1)).url.path == "/login"
     other.post("/login", data={"name": "Боря", "password": PASSWORD})
 
     before = stored()
     assert "Игра 1" not in other.get("/").text
-    for path in ("/sessions/1", photo):
+    for path in ("/sessions/1", photo, audio):
         assert other.get(path).status_code == 404
     for path in ("review", "retry", "edit"):
         assert other.post(f"/sessions/1/{path}", data={"action": "save"}).status_code == 404

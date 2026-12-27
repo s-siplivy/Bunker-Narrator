@@ -1,4 +1,4 @@
-"""Stages 4 to 8: from the confirmed cards to the written story.
+"""Stages 4 to 9: from the confirmed cards to the written story and its MP3.
 
 A stage changes the state only when it has succeeded. The worker saves the state after each one, so
 a retry goes on with the stage that failed and finds the rolls of the earlier ones in place.
@@ -6,6 +6,7 @@ a retry goes on with the stage that failed and finds the rolls of the earlier on
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from random import Random
 
 from app.game import rules
@@ -37,12 +38,15 @@ from app.llm.schemas import (
     TeamMember,
 )
 from app.pipeline.chapters import Chapter, PlayedEvent, played_chapters
+from app.pipeline.lengths import LENGTHS, MIN_EVENT_WORDS
 from app.pipeline.state import SessionState
+from app.pipeline.track import build_track
+from app.speech.recording import record
+from app.speech.silero import open_silero
 from app.speech.voices import assign_voices
 
-# Rough budget of the whole story; to be calibrated with real audio.
-STORY_WORDS = 900
-MIN_EVENT_WORDS, MAX_EVENT_WORDS = 40, 120
+AUDIO_STAGE = "audio"
+AUDIO_FILE = "story.mp3"
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,9 @@ class Tools:
 
     provider: Callable[[], Provider]  # created on demand: a missing key fails only an LLM stage
     rng: Random
+    directory: Path  # files of the session
+    models_dir: Path
+    report: Callable[[str], None]  # details for the progress page
 
 
 @dataclass(frozen=True)
@@ -64,6 +71,12 @@ class Stage:
 def next_stage(state: SessionState) -> Stage | None:
     """Return the first stage that is not finished; None when the game is complete."""
     return next((s for s in planned_stages(state) if s.name not in state.completed), None)
+
+
+def is_story_unfinished(state: SessionState) -> bool:
+    """Whether the story options still change anything; the audio stage does not use them."""
+    stage = next_stage(state)
+    return stage is not None and stage.name != AUDIO_STAGE
 
 
 def planned_stages(state: SessionState) -> list[Stage]:
@@ -83,6 +96,7 @@ def _invent_events(state: SessionState, tools: Tools) -> None:
             main_shelter=state.shelter,
             main_event_count=count,
             reserve_event_count=count if _has_reserve(state) else 0,
+            description_words=LENGTHS[state.length].description_words,
             wishes=state.wishes,
         ),
         state.tone,
@@ -258,7 +272,29 @@ def _story_event(played: PlayedEvent) -> StoryEvent:
 
 def _words_per_event(state: SessionState, chapters: list[Chapter]) -> int:
     count = sum(len(chapter.events) for chapter in chapters)
-    return max(MIN_EVENT_WORDS, min(MAX_EVENT_WORDS, STORY_WORDS // count))
+    length = LENGTHS[state.length]
+    return max(MIN_EVENT_WORDS, min(length.max_event_words, length.story_words // count))
+
+
+# --- Audio
+
+
+def _record_track(state: SessionState, tools: Tools) -> None:
+    # The same name for every attempt, so that an attempt that was killed leaves nothing behind.
+    part = tools.directory / f"{AUDIO_FILE}.part"
+    tools.report("готовлю голос")  # the first time this can mean a long download
+    try:
+        with open_silero(tools.models_dir) as say:
+            record(
+                build_track(state),
+                say,
+                part,
+                lambda done, total: tools.report(f"{done} из {total}"),
+            )
+        part.replace(tools.directory / AUDIO_FILE)
+    finally:
+        part.unlink(missing_ok=True)
+    state.audio_file = AUDIO_FILE
 
 
 def _has_reserve(state: SessionState) -> bool:
@@ -279,4 +315,5 @@ STAGES = (
     _story_stage("main", "Пишу историю основного бункера", lambda state: True),
     _story_stage("reserve", "Пишу историю резервного бункера", _has_reserve),
     _story_stage("final", "Пишу финал", _may_have_final),
+    Stage(AUDIO_STAGE, "Озвучиваю историю", _record_track),
 )

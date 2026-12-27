@@ -8,7 +8,7 @@
 </div>
 <p>{% if stage %}Этап: «{{ stage.label }}». {% endif %}Всё, что готово до него, сохранено{% if not state.can_return_to_review %}, броски кубика тоже{% endif %}.</p>
 <form class="card" method="post" action="/sessions/{{ session.id }}/retry">
-  {{ parts.story_options(state, tones, max_wishes) }}
+  {% if is_story_unfinished %}{{ parts.story_options(state, tones, lengths, max_wishes) }}{% endif %}
   <button>Продолжить с этого этапа</button>
 </form>
 {% if state.can_return_to_review %}

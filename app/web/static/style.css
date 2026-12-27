@@ -456,6 +456,11 @@ summary {
 
 /* --- Result */
 
+audio {
+  display: block;
+  width: 100%;
+}
+
 .chapter {
   margin: 1.5rem 0;
 }

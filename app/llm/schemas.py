@@ -89,6 +89,7 @@ class EventsInput(BaseModel):
     main_shelter: str
     main_event_count: int
     reserve_event_count: int  # 0 when the reserve team is empty
+    description_words: int
     wishes: str = ""
 
 

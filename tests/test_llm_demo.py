@@ -24,6 +24,22 @@ DEMO = DemoProvider()
 OUTCOMES = ("critical_success", "success", "failure", "critical_failure")
 
 
+def test_descriptions_have_the_length_asked_for() -> None:
+    def words(limit: int) -> int:
+        data = EventsInput(
+            catastrophe="",
+            main_shelter="",
+            main_event_count=7,
+            reserve_event_count=7,
+            description_words=limit,
+        )
+        answer = stages.invent_events(DEMO, data, "neutral")
+        events = [*answer.main_events, *answer.reserve_events, answer.final_event]
+        return sum(len(event.description.split()) for event in events)
+
+    assert words(12) < words(25) < words(45)
+
+
 @pytest.mark.parametrize(("event_count", "people_count"), [(1, 1), (5, None), (20, 11)])
 def test_every_stage(event_count: int, people_count: int | None) -> None:
     path = load_config().db_path
@@ -42,6 +58,7 @@ def test_every_stage(event_count: int, people_count: int | None) -> None:
             main_shelter=scenario.shelter,
             main_event_count=event_count,
             reserve_event_count=event_count,
+            description_words=30,
         ),
         "neutral",
     )

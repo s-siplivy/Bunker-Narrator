@@ -1,4 +1,4 @@
-"""Voices of the characters."""
+"""Who speaks with which voice."""
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -17,6 +17,9 @@ class Voice(BaseModel):
     pitch: Literal["low", "medium", "high"] = "medium"
     rate: Literal["slow", "medium", "fast"] = "medium"
 
+
+NARRATOR_VOICE = Voice(speaker="aidar", gender="male")
+SYSTEM_VOICE = Voice(speaker="xenia", gender="female", rate="fast")
 
 # In order of preference. The last ones share a speaker with the narrator and the system voice.
 VOICES = (

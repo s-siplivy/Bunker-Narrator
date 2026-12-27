@@ -6,7 +6,7 @@
 <section class="card" id="progress" aria-live="polite">
   <ol class="steps">
     {% for step in steps %}
-    <li class="{{ step.state }}" {% if step.state == "now" %}aria-current="step"{% endif %}>{{ step.label }}{% if step.state == "now" %}…{% endif %}</li>
+    <li class="{{ step.state }}" {% if step.state == "now" %}aria-current="step"{% endif %}>{{ step.label }}{% if step.detail %}: {{ step.detail }}{% endif %}{% if step.state == "now" %}…{% endif %}</li>
     {% endfor %}
   </ol>
 </section>

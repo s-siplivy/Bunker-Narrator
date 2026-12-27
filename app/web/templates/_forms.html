@@ -8,11 +8,18 @@
 {% endif %}
 {% endmacro %}
 
-{% macro story_options(state, tones, max_wishes) %}
+{% macro story_options(state, tones, lengths, max_wishes) %}
 <label>Тон истории
   <select name="tone">
     {% for key, tone in tones.items() %}
     <option value="{{ key }}" {{ "selected" if key == state.tone }}>{{ tone.label }}</option>
+    {% endfor %}
+  </select>
+</label>
+<label>Длина истории
+  <select name="length">
+    {% for key, length in lengths.items() %}
+    <option value="{{ key }}" {{ "selected" if key == state.length }}>{{ length.label }}</option>
     {% endfor %}
   </select>
 </label>

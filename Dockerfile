@@ -10,9 +10,17 @@ WORKDIR /srv
 
 # Dependencies first, so a code change does not reinstall them.
 COPY pyproject.toml .
+# PyPI has torch for Linux only with CUDA, which is several gigabytes, so torch comes from its own
+# index. sympy and networkx are only needed to compile models; the headers and the test programs of
+# torch are not needed at all.
 RUN python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'], sep='\n')" > /tmp/requirements.txt \
+    && grep '^torch' /tmp/requirements.txt > /tmp/torch.txt \
+    && pip install -r /tmp/torch.txt --index-url https://download.pytorch.org/whl/cpu \
     && pip install -r /tmp/requirements.txt \
-    && rm /tmp/requirements.txt
+    && pip uninstall --yes sympy mpmath networkx \
+    && cd "$(python -c 'import torch; print(torch.__path__[0])')" \
+    && rm -r /tmp/*.txt include test \
+    && find bin -type f ! -name torch_shm_manager -delete
 
 RUN useradd --system --uid 10001 bunker \
     && mkdir /data \

@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from threading import Thread
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -12,6 +13,7 @@ from app.core.config import load_config
 from app.core.db import init_db
 from app.core.security import load_secret
 from app.pipeline.worker import Worker
+from app.speech.model import prefetch_model
 from app.web import admin, login, sessions
 from app.web.auth import LoginRequired, redirect_to_login, reject_cross_site
 from app.web.errors import show_error
@@ -22,6 +24,9 @@ MAX_FORM_BYTES = 1_000_000  # routes that take photos have their own limit
 
 @asynccontextmanager
 async def _run_worker(app: FastAPI) -> AsyncIterator[None]:
+    # In the background: the pages work without the voice, and the audio stage waits for it.
+    models_dir = app.state.config.models_dir
+    Thread(target=prefetch_model, args=(models_dir,), name="prefetch", daemon=True).start()
     app.state.worker.start()
     yield
     app.state.worker.stop()

@@ -11,6 +11,7 @@ from starlette.datastructures import FormData, UploadFile
 from app.game.models import Gender, TraitKind
 from app.game.settings import GameSettings
 from app.llm.tones import DEFAULT_TONE, TONES
+from app.pipeline.lengths import DEFAULT_LENGTH, LENGTHS
 from app.pipeline.state import SessionState, Zone, make_characters
 from app.web.auth import CurrentUser
 
@@ -76,7 +77,7 @@ UploadForm = Annotated[FormData, Depends(_read_upload_form)]
 def read_options(state: SessionState, form: FormData) -> list[str]:
     """Take the tone, the wishes, the settings and the team sizes. Returns errors in Russian."""
     errors = []
-    read_story_options(state, _text(form, "tone"), _text(form, "wishes"))
+    read_story_options(state, _text(form, "tone"), _text(form, "length"), _text(form, "wishes"))
     try:
         state.settings = GameSettings.model_validate(
             {name: value for name in setting_values(state) if (value := _setting(form, name))}
@@ -94,9 +95,10 @@ def read_options(state: SessionState, form: FormData) -> list[str]:
     return errors
 
 
-def read_story_options(state: SessionState, tone: str, wishes: str) -> None:
+def read_story_options(state: SessionState, tone: str, length: str, wishes: str) -> None:
     """Take the options that can still change after the dice were rolled."""
     state.tone = tone if tone in TONES else DEFAULT_TONE
+    state.length = length if length in LENGTHS else DEFAULT_LENGTH
     state.wishes = _clean(wishes, MAX_WISHES)
 
 

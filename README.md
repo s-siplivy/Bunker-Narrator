@@ -2,23 +2,45 @@
 
 A private web app for the card game "Bunker". After the players choose who enters the bunker, the
 app reads photos of the cards, invents what happens next, rolls the dice and tells the story in
-Russian.
+Russian, as an MP3 with voices and sound effects.
 
-**Status: playable as text.** The MP3 with the story is not there yet, and the admin area has only
-the LLM settings.
+**Status: playable.** The admin area has only the LLM settings so far, and the speed on a Raspberry
+Pi has not been measured yet.
 
 ## Play
 
 1. The first start creates an admin. Under "Настройки" choose an LLM service, enter its API key and
    test the connection. "Демо" needs no key: it ignores the photos and gives canned answers.
-2. "Новая игра": add photos of the cards (JPEG, PNG, WebP or HEIC), choose the tone, start.
+2. "Новая игра": add photos of the cards (JPEG, PNG, WebP or HEIC), choose the tone and the length,
+   start.
 3. Check the recognised cards, correct them and start the story. It runs in the background; the page
    can be closed. If a stage fails, the page offers to continue from it, with the same dice rolls.
+4. Listen to the MP3 on the page or download it. The text is below it.
+
+## Voice
+
+The speech engine is [Silero](https://github.com/snakers4/silero-models), model `v5_6_ru`. Its licence
+allows non-commercial use only. The model (148 MB) is not part of the image: the app downloads it into
+`models/` of the data directory on the first start and checks its SHA-256 every time before it loads
+it. Without internet everything but the MP3 works, and the MP3 can be made later from the page.
+
+Making an MP3 takes up to about 850 MB of memory for the whole app; afterwards the model is unloaded. To
+measure speed and memory on the Raspberry Pi:
+
+```sh
+cd ~/bunker
+docker compose exec bunker python -m app.benchmark_speech              # --threads 2 to compare
+```
+
+"Work per audio second" below 0.5 means that a 10-minute story takes less than 5 minutes. If more
+threads help a lot, raise `THREADS` in `app/speech/silero.py`. Locally:
+`.venv\Scripts\python -m app.benchmark_speech`.
 
 ## Requirements
 
 - PC: Windows with PowerShell 5.1, Python 3.13 or newer, git. Docker Desktop to build images.
-- Server: Raspberry Pi 5 with a 64-bit OS and Docker with the compose plugin.
+- Server: Raspberry Pi 5 with a 64-bit OS, Docker with the compose plugin, 2 GB of free disk space
+  and 1 GB of free memory.
 
 The app is served over plain HTTP, for a home LAN or Tailscale only. Do not expose it to the internet.
 
@@ -42,6 +64,9 @@ another directory. Variables can also be set in `.env` in the repository root.
 .\ci.ps1               # ruff check, ruff format check, tests
 .\ci.ps1 -Docker       # the same, then a local image build
 ```
+
+The tests use a stand-in for the voice. To include the real model, set `BUNKER_TEST_MODELS` to the
+directory that holds it, for example `data\models`.
 
 There is no hosted CI: run `.\ci.ps1` before you push.
 
