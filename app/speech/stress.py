@@ -14,7 +14,7 @@ _WORDS = (
     # The engine reads "ё" into these. Texts are written with "ё", so without it they mean "е".
     "вс+е вс+ем л+ень"
     # Homographs whose other reading hardly occurs in a story
-    " глаз+а парус+а пот+ом с+орок сорок+а уж+е"
+    " глаз+а парус+а пот+ом слеп+ит с+орок сорок+а уж+е"
     # Simply wrong
     " доз+иметра доз+иметре доз+иметром доз+иметру жел+удкам крас+ивее легк+и некрол+ог"
     " пров+одкам профессор+ов учител+ях взят+а обнят+а оборвал+а отнят+а поднят+а"
