@@ -117,6 +117,7 @@ def test_corrected_word_is_heard_after_a_new_recording(
     old = audio_path()
     admin.post("/sessions/1/voice")
     assert stored()[0] == Status.GENERATING
+    assert "Озвучивается заново" in admin.get("/").text
     page = admin.get("/sessions/1").text
     assert "Озвучиваю заново" in page and old in page and "Эпилог" in page
     assert "Озвучить заново" not in page
@@ -124,12 +125,20 @@ def test_corrected_word_is_heard_after_a_new_recording(
     work(admin)
 
     status, state = stored()
-    assert (status, state.model_copy(update={"audio_file": before[1].audio_file})) == before
+    names = {"audio_file": before[1].audio_file, "previous_audio_file": ""}
+    assert (status, state.model_copy(update=names)) == before
     assert "бунк+ер." in " ".join(said) and "бункер." not in " ".join(said)
-    # A new address, so that no browser plays the old recording from its cache.
-    assert audio_path() != old and admin.get(old).status_code == 404
-    assert admin.get(audio_path()).content == b"new"
-    assert recordings(data_dir) == [state.audio_file]
+    # A new address, so that no browser plays the old recording from its cache. Somebody may still
+    # be listening to that one, so it goes only with the next recording.
+    new = audio_path()
+    assert new != old and admin.get(new).content == b"new"
+    work(admin)
+    assert admin.get(old).status_code == 200 and old not in admin.get("/sessions/1").text
+    admin.post("/sessions/1/voice")
+    work(admin)
+    work(admin)
+    assert admin.get(old).status_code == 404 and admin.get(new).status_code == 200
+    assert {f"/sessions/1/{name}" for name in recordings(data_dir)} == {new, audio_path()}
 
 
 def test_new_recording_does_not_start_stages_that_an_update_added() -> None:
@@ -138,18 +147,21 @@ def test_new_recording_does_not_start_stages_that_an_update_added() -> None:
     assert next_stage(state).name == AUDIO_STAGE
 
 
-def test_new_recording_while_the_old_one_is_played(admin: TestClient, data_dir) -> None:
+def test_new_recordings_while_the_first_one_is_played(admin: TestClient, data_dir) -> None:
     send(admin, review_form(start(admin)), "confirm")
     work(admin)
     old = audio_path()
     with (data_dir / old.lstrip("/")).open("rb") as playing:
-        admin.post("/sessions/1/voice")
-        work(admin)
+        for _ in range(2):
+            admin.post("/sessions/1/voice")
+            work(admin)
         assert stored()[0] == Status.DONE and not stored()[1].error
         assert playing.read(100)
-        assert len(recordings(data_dir)) == (2 if sys.platform == "win32" else 1)
+        assert len(recordings(data_dir)) == (3 if sys.platform == "win32" else 2)
     work(admin)
-    assert audio_path() != old and recordings(data_dir) == [stored()[1].audio_file]
+    state = stored()[1]
+    assert set(recordings(data_dir)) == {state.audio_file, state.previous_audio_file}
+    assert not old.endswith(state.previous_audio_file)
 
 
 def test_game_stays_complete_when_the_new_recording_fails(
@@ -168,7 +180,7 @@ def test_game_stays_complete_when_the_new_recording_fails(
         work(admin)
     status, state = stored()
     assert status == Status.DONE and state.error == "Нет голоса."
-    assert state.model_copy(update={"error": ""}) == before[1]
+    assert state.model_copy(update={"error": "", "previous_audio_file": ""}) == before[1]
     page = admin.get("/sessions/1").text
     assert "Нет голоса." in page and "Озвучить заново" in page and "Эпилог" in page
     assert audio_path() == old and admin.get(old).status_code == 200

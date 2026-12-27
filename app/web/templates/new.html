@@ -4,18 +4,23 @@
 {% block content %}
 <h1>Новая игра</h1>
 {{ parts.errors(errors) }}
+{% if not has_key %}
+<p class="notice">Ключ API не задан, карточки не прочитаются. {% if user.is_admin %}Сначала введите его в <a href="/admin/llm">настройках</a>.{% else %}Попросите администратора ввести его.{% endif %}</p>
+{% endif %}
 <form method="post" action="/sessions" enctype="multipart/form-data" autocomplete="off" data-upload data-max-bytes="{{ limits.MAX_UPLOAD_BYTES }}">
-  <input type="hidden" name="form_key" value="{{ form_key }}">
+  <input type="hidden" data-fresh="form_key" name="form_key" value="{{ form_key }}">
   <p class="muted">На одном фото может быть одна карта, все карты одного человека или карты нескольких людей.</p>
   {% for zone, label in zones.items() %}
   <section class="card">
     <h2>{{ label }}</h2>
     {% if zone == "scenario" %}
     <p class="muted">Чего не будет на фото, можно вписать после распознавания.</p>
+    {% elif zone == "main" %}
+    <p class="muted">Те, кто попал в бункер. Нужно хотя бы одно фото.</p>
     {% elif zone == "reserve" %}
     <p class="muted">Те, кого не взяли в основной бункер. Если таких нет, оставьте пустым.</p>
     {% endif %}
-    {{ parts.photo_input(zone, "Добавить фото", limits.MAX_PHOTOS) }}
+    {{ parts.photo_input(zone, label, "Добавить фото", limits.MAX_PHOTOS, zone == "main") }}
     {% if zone != "scenario" %}{{ parts.people_count(zone, state.team(zone), limits.MAX_PEOPLE) }}{% endif %}
   </section>
   {% endfor %}

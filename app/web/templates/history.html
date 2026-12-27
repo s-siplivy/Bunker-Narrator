@@ -1,6 +1,6 @@
 {% extends "_admin.html" %}
 {% import "_forms.html" as parts %}
-{% block title %}История{% endblock %}
+{% block title %}Все игры{% endblock %}
 {% block page %}
 {% if sessions %}
 <p class="muted">Игр: {{ sessions | length }}, на диске {{ sizes.values() | sum | size }}. Игры хранятся, пока их не удалят.</p>

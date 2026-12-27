@@ -36,6 +36,16 @@ router = APIRouter(prefix="/admin")
 
 TEST_TIMEOUT = 30.0  # seconds; somebody is waiting for the page
 SAVED = "Сохранено."
+# What the address says after a redirect. Only texts of our own get to the page.
+LLM_NOTICES = {
+    "1": SAVED,
+    "cache": "Кэш очищен.",
+    "tested": f"{SAVED} Связь есть, модель отвечает.",
+}
+LLM_ERRORS = {
+    error.__name__: f"Сохранено, но проверка не прошла. {error.message}"
+    for error in (LlmError, *LlmError.__subclasses__())
+}
 INSTRUCTION_LABELS = {
     "events": "События",
     "assessment": "Оценка карт, в том числе в финале",
@@ -65,9 +75,15 @@ class LlmForm(BaseModel):
 
 
 @router.get("/llm")
-def llm_page(request: Request, user: AdminUser, saved: bool = False) -> Response:
+def llm_page(request: Request, user: AdminUser, saved: str = "", failed: str = "") -> Response:
     """Show the LLM settings."""
-    return _llm_page(request, user, notice=SAVED if saved else "")
+    return _llm_page(
+        request,
+        user,
+        notice=LLM_NOTICES.get(saved, ""),
+        error=LLM_ERRORS.get(failed, ""),
+        prices_notice=SAVED if saved == "prices" else "",
+    )
 
 
 @router.post("/llm")
@@ -87,8 +103,8 @@ def test_llm(request: Request, user: AdminUser, form: Annotated[LlmForm, Form()]
     try:
         check_connection(create_provider(settings, TEST_TIMEOUT))
     except LlmError as error:
-        return _llm_page(request, user, error=f"Сохранено, но проверка не прошла. {error}")
-    return _llm_page(request, user, notice=f"{SAVED} Связь есть, модель отвечает.")
+        return RedirectResponse(f"/admin/llm?failed={type(error).__name__}", status_code=303)
+    return RedirectResponse("/admin/llm?saved=tested", status_code=303)
 
 
 def _store_llm(request: Request, form: LlmForm) -> str:
@@ -141,17 +157,20 @@ def save_prices(request: Request, user: AdminUser, form: UploadForm) -> Response
             f"Не сохранено. Проверьте цены: {', '.join(bad)}. Нужны числа, цены входа и выхода"
             " обязательны."
         )
-        return _llm_page(request, user, error=error, form=form, bad_prices=bad)
+        return _llm_page(request, user, prices_error=error, form=form, bad_prices=bad)
     _save(request, SECTION, LlmSettings, {"prices": prices})
     with db.connect(request.app.state.config.db_path) as conn:
         fill_missing_prices(conn, prices)
-    return RedirectResponse("/admin/llm?saved=1", status_code=303)
+    return RedirectResponse("/admin/llm?saved=prices#prices", status_code=303)
 
 
 def _priced_models(settings: LlmSettings) -> list[str]:
-    """List the chosen models first, then all others that have a price."""
-    chosen = [getattr(settings, f"{name}_model") for name in SERVICES]
-    return list(dict.fromkeys([*chosen, *KNOWN_PRICES, *settings.prices]))
+    """List the models of the services first, then all others that have a price."""
+    return list(dict.fromkeys([*_service_models(settings), *KNOWN_PRICES, *settings.prices]))
+
+
+def _service_models(settings: LlmSettings) -> list[str]:
+    return [getattr(settings, f"{name}_model") for name in SERVICES]
 
 
 def _sent_prices(form: UploadForm, model: str) -> dict[str, str]:
@@ -162,7 +181,7 @@ def _sent_prices(form: UploadForm, model: str) -> dict[str, str]:
 def forget_answers(request: Request, user: AdminUser) -> Response:
     """Clear the cache of recognised photos."""
     clear_cache(request.app.state.config.db_path)
-    return _llm_page(request, user, notice="Кэш очищен.")
+    return RedirectResponse("/admin/llm?saved=cache", status_code=303)
 
 
 @router.get("/instructions")
@@ -281,6 +300,8 @@ def _llm_page(
     user: AdminUser,
     notice: str = "",
     error: str = "",
+    prices_notice: str = "",
+    prices_error: str = "",
     form: UploadForm | None = None,
     bad_prices: Iterable[str] = (),
 ) -> Response:
@@ -308,6 +329,7 @@ def _llm_page(
                 "label": f"${fields['input']} / ${fields['output']}" if price else "",
                 "fields": _sent_prices(form, model) if form else fields,
                 "is_chosen": model == chosen_model,
+                "is_of_service": model in _service_models(settings),
                 "has_error": model in bad_prices,
             }
         )
@@ -321,8 +343,10 @@ def _llm_page(
         "cached_bytes": cached_bytes,
         "notice": notice,
         "error": error,
+        "prices_notice": prices_notice,
+        "prices_error": prices_error,
     }
-    return _page(request, user, "llm.html", context, 400 if error else 200)
+    return _page(request, user, "llm.html", context, 400 if error or prices_error else 200)
 
 
 def _format_price(dollars: float | None) -> str:

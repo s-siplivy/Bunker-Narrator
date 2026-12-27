@@ -16,7 +16,8 @@ tested there under emulation. Not tried yet: the speed on a real Raspberry Pi, a
    start.
 3. Check the recognised cards, correct them and start the story. It runs in the background; the page
    can be closed. If a stage fails, the page offers to continue from it, with the same dice rolls.
-4. Listen to the MP3 on the page or download it. The text is below it.
+4. Listen to the MP3 on the page or download it. The text is below it. "Итоги" tells who survived and
+   how it ended; it is closed, so nobody sees the end by accident.
 
 ## How an event is decided
 
@@ -33,17 +34,18 @@ to the base chance and rolls from 1 to 100. An effect of 3 points or less does n
 
 "Настройки" is for admins only:
 
-- LLM service, models and keys, the prices of the models per million tokens, and the cache of
+- "Нейросеть": LLM service, models and keys, the prices of the models per million tokens, and the cache of
   recognised photos. The page of a game shows its tokens and what they cost by these prices.
 - Extra instructions for events, assessment and stories. Every stage uses those that are saved when it
   starts, so they also reach a game that is already running.
 - "Ударения": words that the voice stresses wrongly, one per line, with "+" before the stressed vowel
   ("кл+апан"). They count from the next recording on. "Озвучить заново" on the page of a finished
-  game makes a new MP3 with them, without the LLM. The old one stays until the new one is ready.
+  game makes a new MP3 with them, without the LLM. The previous one stays available at
+  its address until the next recording, for those who are still listening to it.
 - "Правила игры", the defaults of a new game: length and rules. Existing games keep their own values.
-- Users. The games of a deleted user go to the admin who deletes the account. Nobody can delete their
+- Users. Only admins change passwords. The games of a deleted user go to the admin who deletes the account. Nobody can delete their
   own account, so an admin always remains.
-- History of all games with their size on disk.
+- "Все игры": all games with their size on disk.
 
 Games are kept until somebody deletes them; users can delete their own at the bottom of the game's
 page. The files go as soon as the background worker has finished its current stage.

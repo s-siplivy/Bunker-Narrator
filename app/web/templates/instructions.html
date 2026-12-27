@@ -1,7 +1,7 @@
 {% extends "_admin.html" %}
 {% block title %}Инструкции{% endblock %}
 {% block page %}
-<p class="muted">Дополнения к заданиям для LLM. Действуют для всех игр со следующего этапа: то, что уже придумано или написано, не изменится.</p>
+<p class="muted">Дополнения к заданиям для нейросети. Действуют для всех игр со следующего этапа: то, что уже придумано или написано, не изменится.</p>
 <form class="card" method="post" action="/admin/instructions">
   {% for name, label in labels.items() %}
   <label>{{ label }}

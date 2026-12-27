@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from app.game.models import CheckResult, EventResult, Outcome, RewardKind
+from app.game.models import BunkerResult, CheckResult, EventResult, Outcome, RewardKind
 from app.llm.schemas import NARRATOR, StoryLine
 from app.pipeline.chapters import (
     Chapter,
@@ -26,56 +26,105 @@ OUTCOMES = {
 def describe_game(state: SessionState) -> list[dict[str, Any]]:
     """Return the chapters with all texts, ready for the template."""
     names = {c.id: c.name for team in (state.main, state.reserve) for c in team.characters}
-    can_die = state.settings.characters_can_die
-    return [_chapter(chapter, names, can_die) for chapter in played_chapters(state)]
+    return [_chapter(chapter, names, state) for chapter in played_chapters(state)]
 
 
-def _chapter(chapter: Chapter, names: dict[str, str], can_die: bool) -> dict[str, Any]:
-    ending = ""
-    if chapter.key != "final":
-        ending = describe_end(chapter, "Бункер", can_die)
+def _chapter(chapter: Chapter, names: dict[str, str], state: SessionState) -> dict[str, Any]:
+    is_final = chapter.key == "final"
+    is_good = chapter.events[-1].result.outcome.is_success if is_final else not chapter.lost
+    if is_final:
+        ending = "Финал пройден." if is_good else "Финал провален."
+    else:
+        ending = describe_end(chapter, "Бункер", state.settings.characters_can_die)
+    max_lives = state.settings.lives_per_bunker
     return {
         "key": chapter.key,
         "title": TITLES[chapter.key],
         # The shelter of the main bunker is on a card, that of the reserve one was invented.
         "shelter": chapter.shelter if chapter.key == "reserve" else "",
-        "events": [_event(event, names) for event in chapter.events],
+        "events": [_event(event, names, max_lives) for event in chapter.events],
         "ending": ending,
+        "is_good": is_good,
+        "facts": [] if is_final else _facts(chapter, names, state),
         "epilogue": _lines(chapter.epilogue, names),
     }
 
 
-def _event(played: PlayedEvent, names: dict[str, str]) -> dict[str, Any]:
+def _facts(chapter: Chapter, names: dict[str, str], state: SessionState) -> list[tuple[str, str]]:
+    """Sum up a bunker as pairs of a label and a text, only those that have something to say."""
+    simulation = state.simulation
+    assert simulation
+    bunker = simulation.main if chapter.key == "main" else simulation.reserve
+    assert isinstance(bunker, BunkerResult)
+    played = {e.event.id: e.event.title for e in chapter.events}
+    died = [f"{names[r.died]} («{played[r.event_id]}»)" for r in bunker.events if r.died]
+    won = [_reward(r, names) for r in bunker.events if r.reward]
+    facts = {
+        "Осталось жизней": f"{bunker.lives_left} из {state.settings.lives_per_bunker}",
+        "Погибли в событиях": ", ".join(died),
+        "Выжили": ", ".join(c.name for c in bunker.survivors),
+        "Добыли": "; ".join(won),
+    }
+    return [(label, text) for label, text in facts.items() if text]
+
+
+def _event(played: PlayedEvent, names: dict[str, str], max_lives: int) -> dict[str, Any]:
     result = played.result
     helps, harms = split_modifiers(result)
+    total = sum(m.value for m in result.modifiers)
     return {
+        "id": played.event.id,
         "time": describe_time(played.event.time).capitalize(),
         "title": played.event.title,
         "introduction": played.introduction,
         "result": result,
-        "modifiers": helps + harms,
+        "modifiers": [(_signed(m.value), m.reason) for m in helps + harms],
+        "sides": ", ".join(
+            f"{word} {_signed(sum(m.value for m in side))}"
+            for word, side in (("за", helps), ("против", harms))
+            if side
+        ),
+        "total": _signed(result.modifiers_total),
+        "is_capped": total != result.modifiers_total,
+        "target": _target(result.chance),
         "outcome": OUTCOMES[result.outcome],
         "lines": _lines(played.lines, names),
-        "changes": _changes(result, names),
+        "changes": _changes(result, names, max_lives),
     }
 
 
-def _changes(result: CheckResult, names: dict[str, str]) -> list[str]:
+def _target(chance: int) -> str:
+    """Say what had to be rolled. Critical results never contradict it, see GameSettings."""
+    if chance == 0:
+        return "успех невозможен"
+    return "успех обеспечен" if chance == 100 else f"нужно не больше {chance}"
+
+
+def _changes(result: CheckResult, names: dict[str, str], max_lives: int) -> list[tuple[str, str]]:
+    """Return pairs of a kind and a text, the most important first."""
     changes = []
     if not isinstance(result, EventResult):
         return changes
-    if not result.outcome.is_success:
-        changes.append(f"Осталось жизней: {result.lives_left}")
     if result.died:
-        changes.append(f"Погибает {names[result.died]}")
-    if result.reward and result.reward.kind == RewardKind.SKILL:
-        holder = names[result.reward_holder] if result.reward_holder else ""
-        changes.append(f"Новое умение: {result.reward.text} ({holder})")
-    elif result.reward:
-        changes.append(f"Получено: {result.reward.text}")
+        changes.append(("death", f"Погибает {names[result.died]}"))
+    if result.reward:
+        what = "Новое умение" if result.reward.kind == RewardKind.SKILL else "Бункер получает"
+        changes.append(("reward", f"{what}: {_reward(result, names)}"))
     if result.consequence:
-        changes.append(f"Последствие: {result.consequence.text}")
+        changes.append(("harm", f"Последствие: {result.consequence.text}"))
+    if not result.outcome.is_success:
+        changes.append(("lives", f"Осталось жизней: {result.lives_left} из {max_lives}"))
     return changes
+
+
+def _reward(result: EventResult, names: dict[str, str]) -> str:
+    assert result.reward
+    holder = f" ({names[result.reward_holder]})" if result.reward_holder else ""
+    return result.reward.text + holder
+
+
+def _signed(value: int) -> str:
+    return f"{value:+d}".replace("-", "\N{MINUS SIGN}")
 
 
 def _lines(lines: list[StoryLine], names: dict[str, str]) -> list[dict[str, str]]:

@@ -57,6 +57,12 @@ class LlmSettings(BaseModel):
     prices: dict[str, Price] = {}  # by model, only where they differ from KNOWN_PRICES
 
 
+def has_key(settings: LlmSettings) -> bool:
+    """Whether the chosen provider has the key it needs. The demo provider needs none."""
+    name = settings.provider
+    return name == "demo" or bool(getattr(settings, f"{name}_key").get_secret_value())
+
+
 def create_provider(
     settings: LlmSettings,
     timeout: float = ANSWER_TIMEOUT,
@@ -70,10 +76,10 @@ def create_provider(
     name = settings.provider
     if name == "demo":
         return DemoProvider()
+    if not has_key(settings):
+        raise KeyMissingError
     key: str = getattr(settings, f"{name}_key").get_secret_value()
     model: str = getattr(settings, f"{name}_model")
-    if not key:
-        raise KeyMissingError
     if name == "claude":
         return ClaudeProvider(key, model, timeout, transport, report)
     url = OPENAI_URL if name == "openai" else GEMINI_URL

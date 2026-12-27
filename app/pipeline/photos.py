@@ -3,6 +3,7 @@
 import logging
 import secrets
 import threading
+from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO
 
@@ -18,6 +19,7 @@ MAX_PIXELS = 64_000_000  # enough for the 48 and 50 megapixel modes of phones
 # Claude allows at most 3000 px per side when a request has more than 20 images.
 MAX_SIDE = 2000
 JPEG_QUALITY = 85
+SMALL_SIDE = 400  # enough for the squares on a page, also on a sharp phone screen
 
 # Held while photos are added to a session and while its directory is deleted.
 directory_lock = threading.Lock()
@@ -43,6 +45,15 @@ def store_photo(upload: BinaryIO, directory: Path) -> str:
             path.unlink(missing_ok=True)
             raise
     return name
+
+
+def small_copy(path: Path) -> bytes:
+    """Return a stored photo as a small JPEG. Quick enough to need no second file on the disk."""
+    buffer = BytesIO()
+    with Image.open(path, formats=("JPEG",)) as image:
+        image.thumbnail((SMALL_SIDE, SMALL_SIDE))  # decodes at a reduced size
+        image.save(buffer, "JPEG", quality=JPEG_QUALITY)
+    return buffer.getvalue()
 
 
 def _load(upload: BinaryIO) -> Image.Image:

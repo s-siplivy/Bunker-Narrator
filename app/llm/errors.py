@@ -19,7 +19,7 @@ class LlmError(Exception):
 
 
 class KeyMissingError(LlmError):
-    message = "Ключ API не задан. Администратор может ввести его в настройках LLM."
+    message = "Ключ API не задан. Администратор может ввести его в настройках, раздел «Нейросеть»."
 
 
 class BadKeyError(LlmError):

@@ -77,6 +77,9 @@ def test_invalid_form_does_not_show_the_key(
 def test_connection_test(admin: TestClient) -> None:
     page = admin.post("/admin/llm/test", data={"provider": "claude"})
     assert "Ключ API не задан" in page.text
+    # The result has an address of its own, so that the page can be opened again.
+    assert page.url.path == "/admin/llm" and "Связь есть" not in page.text
+    assert "проверка не прошла" not in admin.get("/admin/llm?failed=<b>").text
 
     # What was just typed is saved first, so it is what the test uses.
     page = admin.post("/admin/llm/test", data={"provider": "demo", "claude_key": KEY})

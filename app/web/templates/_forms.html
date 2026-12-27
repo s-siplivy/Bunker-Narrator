@@ -26,7 +26,7 @@
     {% endfor %}
   </select>
 </label>
-{{ length_select(lengths, state.length) }}
+{% if lengths %}{{ length_select(lengths, state.length) }}{% endif %}
 <label>Пожелания
   <textarea name="wishes" rows="3" maxlength="{{ max_wishes }}" placeholder="Необязательно. Можно надиктовать с клавиатуры телефона.">{{ state.wishes }}</textarea>
 </label>
@@ -92,37 +92,39 @@
 <time datetime="{{ session.created_at | replace(' ', 'T') }}Z">{{ session.created_at[:10] }}</time>
 {%- endmacro %}
 
-{% macro photo_input(zone, label, max_photos) %}
+{# data-needed: the script leads to such a field when it is still empty. #}
+{% macro photo_input(zone, zone_label, label, max_photos, is_needed=false) %}
 <div class="photo-input" data-photos data-max="{{ max_photos }}">
-  <label><span>{{ label }}</span>
-    <input name="{{ zone }}.photos" type="file" accept="image/*" multiple>
+  <label><span>{{ label }}<span class="visually-hidden">: {{ zone_label }}</span></span>
+    <input name="{{ zone }}.photos" type="file" accept="image/*" multiple {{ "data-needed" if is_needed }}>
   </label>
   <ul class="thumbs" hidden></ul>
 </div>
 {% endmacro %}
 
 {% macro people_count(zone, team, max_people) %}
-<label>Сколько человек
+<label>Сколько человек (поможет распознать)
   <input name="{{ zone }}.people_count" type="number" inputmode="numeric" min="1" max="{{ max_people }}" value="{{ team.people_count or '' }}" placeholder="Необязательно">
 </label>
 {% endmacro %}
 
-{% macro card_row(prefix, index, card, max_text) %}
+{# number is for screen readers; a card or a person that the script adds has none yet. #}
+{% macro card_row(prefix, index, card, max_text, number="") %}
 <li class="card-row" data-removable>
-  <textarea name="{{ prefix }}.card.{{ index }}.text" rows="1" maxlength="{{ max_text }}" aria-label="Текст карты">{{ card.text if card }}</textarea>
+  <textarea name="{{ prefix }}.card.{{ index }}.text" rows="1" maxlength="{{ max_text }}" aria-label="Текст карты {{ number }}">{{ card.text if card }}</textarea>
   <label class="check"><input name="{{ prefix }}.card.{{ index }}.item" type="checkbox" value="1" {{ "checked" if card and card.kind == "item" }}> вещь</label>
-  <button type="button" class="remove" data-remove aria-label="Убрать карту">×</button>
+  <button type="button" class="remove" data-remove aria-label="Убрать карту {{ number }}">×</button>
 </li>
 {% endmacro %}
 
-{% macro person(zone, index, character, limits) %}
+{% macro person(zone, index, character, limits, number="") %}
 {% set prefix = zone ~ "." ~ index %}
 <fieldset class="person" data-removable>
+  <legend class="visually-hidden">{{ "Человек " ~ number if number else "Новый человек" }}</legend>
   <div class="person-head">
     <label>Кто это
-      <input name="{{ prefix }}.name" value="{{ character.name if character }}" maxlength="{{ limits.MAX_NAME }}" placeholder="например, хирург" autocomplete="off">
+      <input name="{{ prefix }}.name" value="{{ character.name if character }}" maxlength="{{ limits.MAX_NAME }}" placeholder="например, хирург" autocomplete="off" data-needed>
     </label>
-    <button type="button" class="remove" data-remove aria-label="Убрать человека">×</button>
     <label>Пол
       <select name="{{ prefix }}.gender">
         {% for value, label in (("unknown", "не указан"), ("male", "мужской"), ("female", "женский")) %}
@@ -130,10 +132,11 @@
         {% endfor %}
       </select>
     </label>
+    <button type="button" class="remove" data-remove aria-label="Убрать человека">×</button>
   </div>
   <ul class="cards">
     {% for card in (character.traits if character else [none]) %}
-    {{ card_row(prefix, loop.index, card, limits.MAX_CARD_TEXT) }}
+    {{ card_row(prefix, loop.index, card, limits.MAX_CARD_TEXT, loop.index) }}
     {% endfor %}
   </ul>
   <button type="button" class="secondary small" data-add="card" data-prefix="{{ prefix }}">+ Карта</button>
@@ -144,7 +147,7 @@
 {% if files %}
 <ul class="thumbs">
   {% for name in files %}
-  <li><a href="/sessions/{{ session.id }}/photos/{{ name }}" target="_blank"><img src="/sessions/{{ session.id }}/photos/{{ name }}" alt="Фото {{ loop.index }}" loading="lazy"></a></li>
+  <li><a href="/sessions/{{ session.id }}/photos/{{ name }}" target="_blank"><img src="/sessions/{{ session.id }}/photos/{{ name }}?small=1" alt="Фото {{ loop.index }}" loading="lazy"></a></li>
   {% endfor %}
 </ul>
 {% endif %}

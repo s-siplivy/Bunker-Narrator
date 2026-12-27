@@ -11,11 +11,13 @@
 {% endfor %}
 {% endmacro %}
 {% macro voice_again(label) %}
-<form method="post" action="/sessions/{{ session.id }}/voice">
+<form class="again" method="post" action="/sessions/{{ session.id }}/voice">
   <p class="muted">Текст и броски не изменятся. Неверное ударение {% if user.is_admin %}можно исправить в <a href="/admin/stress">настройках</a>{% else %}может исправить администратор{% endif %}.</p>
-  <button class="secondary">{{ label }}</button>
+  <button class="secondary small">{{ label }}</button>
 </form>
 {% endmacro %}
+{% macro badge(event) %}<span class="badge {{ event.result.outcome }}">{{ event.outcome }}</span>{% endmacro %}
+{% macro ending(chapter) %}<p class="ending {{ 'good' if chapter.is_good else 'bad' }}">{{ chapter.ending }}</p>{% endmacro %}
 {% block content %}
 <h1>Игра {{ session.id }}</h1>
 {% if state.error %}
@@ -29,8 +31,10 @@
   <audio controls preload="metadata" src="{{ audio }}"></audio>
   <p><a class="button" href="{{ audio }}" download>Скачать MP3</a></p>
   {% if recording %}
-  <p id="progress" aria-live="polite">Озвучиваю заново{% if progress %}: {{ progress }}{% endif %}…</p>
-  <p class="muted">Пока можно слушать прежнюю запись.</p>
+  <div id="progress" aria-live="polite">
+    <p>Озвучиваю заново{% if progress %}: {{ progress }}{% endif %}…</p>
+    <p class="muted">Пока можно слушать прежнюю запись.</p>
+  </div>
   {% else %}
   {{ voice_again("Озвучить заново") }}
   {% endif %}
@@ -38,6 +42,31 @@
 {% else %}
 <section class="card">{{ voice_again("Озвучить") }}</section>
 {% endif %}
+{# Closed: whoever wants to listen first must not see the end. #}
+<details class="card summary">
+  <summary>Итоги: кто выжил и чем всё кончилось</summary>
+  {% for chapter in chapters %}
+  <h3>{{ chapter.title }}</h3>
+  {{ ending(chapter) }}
+  {% if chapter.facts %}
+  <dl>
+    {% for label, text in chapter.facts %}
+    <dt>{{ label }}</dt>
+    <dd>{{ text | plain }}</dd>
+    {% endfor %}
+  </dl>
+  {% endif %}
+  <ol>
+    {% for event in chapter.events %}
+    <li><a href="#event-{{ event.id }}">{{ event.title | plain }}</a> {{ badge(event) }}{% if event.time %} <span class="muted">{{ event.time }}</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  {% endfor %}
+  {% if chapters and chapters[-1].key != "final" %}
+  <h3>Финал</h3>
+  <p class="ending bad">До финала не дошёл ни один бункер.</p>
+  {% endif %}
+</details>
 <details class="card">
   <summary>Катастрофа, бункер и команды</summary>
   <h3>Катастрофа</h3>
@@ -57,29 +86,33 @@
   <h2>{{ chapter.title }}</h2>
   {% if chapter.shelter %}<p class="muted">{{ chapter.shelter | plain }}</p>{% endif %}
   {% for event in chapter.events %}
-  <article class="card">
+  <article class="card" id="event-{{ event.id }}">
     <h3>{{ event.title | plain }}</h3>
     {% if event.time %}<p class="muted">{{ event.time }}{% if chapter.key != "final" %} в бункере{% endif %}</p>{% endif %}
     <p>{{ event.introduction | plain }}</p>
     <div class="check-result">
-      <p>Шанс успеха <b>{{ event.result.chance }}%</b> <span class="muted">(база {{ event.result.base_chance }}%, карты {{ "%+d" | format(event.result.modifiers_total) }}
+      <p>Шанс успеха <b>{{ event.result.chance }}%</b> <span class="muted">(база {{ event.result.base_chance }}%, карты {{ event.total }}
         {%- if event.result.base_chance + event.result.modifiers_total != event.result.chance %}, предел {{ event.result.chance }}%{% endif %})</span></p>
       {% if event.modifiers %}
-      <ul>
-        {% for modifier in event.modifiers %}
-        <li><b>{{ "%+d" | format(modifier.value) }}</b> {{ modifier.reason | plain }}</li>
-        {% endfor %}
-      </ul>
+      <details>
+        <summary>Карты: {{ event.modifiers | length }} ({{ event.sides }})</summary>
+        <ul>
+          {% for value, reason in event.modifiers %}
+          <li><b>{{ value }}</b> {{ reason | plain }}</li>
+          {% endfor %}
+        </ul>
+      </details>
       {% endif %}
-      <p>Выпало <b>{{ event.result.roll }}</b> <span class="badge {{ event.result.outcome }}">{{ event.outcome }}</span></p>
+      {% if event.is_capped %}<p class="muted">Все карты вместе дают предел: {{ event.total }}.</p>{% endif %}
+      <p>Выпало <b>{{ event.result.roll }}</b> из 100, {{ event.target }} {{ badge(event) }}</p>
     </div>
     {{ lines(event.lines) }}
     {% if event.changes %}
-    <ul class="changes">{% for change in event.changes %}<li>{{ change | plain }}</li>{% endfor %}</ul>
+    <ul class="changes">{% for kind, text in event.changes %}<li class="{{ kind }}">{{ text | plain }}</li>{% endfor %}</ul>
     {% endif %}
   </article>
   {% endfor %}
-  {% if chapter.ending %}<p class="ending">{{ chapter.ending }}</p>{% endif %}
+  {{ ending(chapter) }}
   {% if chapter.epilogue %}
   <article class="card">
     <h3>Эпилог</h3>

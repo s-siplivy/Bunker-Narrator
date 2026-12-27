@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from app.pipeline import photos
-from app.pipeline.photos import PhotoError, store_photo
+from app.pipeline.photos import SMALL_SIDE, PhotoError, small_copy, store_photo
 
 
 def encoded(image: Image.Image, kind: str, **options) -> BytesIO:
@@ -42,6 +42,15 @@ def test_other_formats_become_jpeg(tmp_path: Path, kind: str, mode: str) -> None
 
     with Image.open(tmp_path / store_photo(upload, tmp_path)) as saved:
         assert (saved.format, saved.mode, saved.size) == ("JPEG", "RGB", (64, 48))
+
+
+def test_small_copy(tmp_path: Path) -> None:
+    upload = encoded(Image.new("RGB", (1500, 3000), "red"), "JPEG")
+    path = tmp_path / store_photo(upload, tmp_path)
+
+    with Image.open(BytesIO(small_copy(path))) as small:
+        assert (small.format, small.size) == ("JPEG", (SMALL_SIDE // 2, SMALL_SIDE))
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_bad_files_leave_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

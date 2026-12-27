@@ -4,33 +4,46 @@
 {% block content %}
 <h1>Проверьте карточки</h1>
 {{ parts.errors(errors) }}
-{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
-<p class="muted">Исправьте всё, что прочиталось неверно. После начала игры карточки уже не изменить.</p>
-{% if repeated_names %}
-<p class="notice">Одинаковые подписи в поле «Кто это»: {{ repeated_names | join(", ") }}. Лучше сделать их разными, чтобы не запутаться в истории.</p>
-{% endif %}
-<form method="post" action="/sessions/{{ session.id }}/review" enctype="multipart/form-data" autocomplete="off" data-upload data-max-bytes="{{ limits.MAX_UPLOAD_BYTES }}">
-  {# The first button of a form is the one that the Enter key presses. #}
-  <button name="action" value="save" class="visually-hidden" tabindex="-1" aria-hidden="true">Сохранить</button>
-  <input type="hidden" name="revision" value="{{ session.revision }}">
+{# The first button of a form, wherever it is, is the one that the Enter key presses. #}
+<button form="review" name="action" value="save" class="visually-hidden" tabindex="-1" aria-hidden="true">Сохранить</button>
+{# data-fresh: the script takes these parts from the answer when it saves without a reload. #}
+<div data-fresh="messages">
+  {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+  {% if failures %}
+  <section class="card">
+    <h2>Фото не прочитались</h2>
+    {% for failure in failures %}<p class="error">{{ failure }}</p>{% endfor %}
+    {% if user.is_admin %}<p><a href="/admin/llm">Настройки нейросети</a></p>{% endif %}
+    <button form="review" name="action" value="refresh.all" data-again>Повторить распознавание</button>
+    <p class="muted">Или заполните карточки сами.</p>
+  </section>
+  {% else %}
+  <p class="muted">Исправьте всё, что прочиталось неверно. После начала игры карточки уже не изменить.</p>
+  {% endif %}
+  {% if repeated_names %}
+  <p class="notice">Одинаковые подписи в поле «Кто это»: {{ repeated_names | join(", ") }}. Лучше сделать их разными, чтобы не запутаться в истории.</p>
+  {% endif %}
+</div>
+<form id="review" method="post" action="/sessions/{{ session.id }}/review" enctype="multipart/form-data" autocomplete="off" data-upload data-max-bytes="{{ limits.MAX_UPLOAD_BYTES }}">
+  <input type="hidden" data-fresh="revision" name="revision" value="{{ session.revision }}">
   {% for zone, label in zones.items() %}
   {% set photos = state.photos[zone] %}
-  <section class="card">
+  <section class="card" {{ "data-failed" if photos.error }}>
     <h2>{{ label }}</h2>
-    {% if photos.error %}<p class="error">{{ photos.error }}</p>{% endif %}
+    <div data-fresh="{{ zone }}">{% if photos.error %}<p class="error">Фото этой части не прочитались.</p>{% endif %}</div>
     {{ parts.photo_strip(session, photos.files) }}
     {% if zone == "scenario" %}
     <label>Катастрофа
-      <textarea name="catastrophe" rows="4" maxlength="{{ limits.MAX_LONG_TEXT }}">{{ state.catastrophe }}</textarea>
+      <textarea name="catastrophe" rows="4" maxlength="{{ limits.MAX_LONG_TEXT }}" data-needed>{{ state.catastrophe }}</textarea>
     </label>
     <label>Бункер
-      <textarea name="shelter" rows="4" maxlength="{{ limits.MAX_LONG_TEXT }}">{{ state.shelter }}</textarea>
+      <textarea name="shelter" rows="4" maxlength="{{ limits.MAX_LONG_TEXT }}" data-needed>{{ state.shelter }}</textarea>
     </label>
     {% else %}
     <p class="muted">«Вещь» остаётся в бункере, даже если её хозяин погиб.</p>
     <div class="people">
       {% for character in state.team(zone).characters %}
-      {{ parts.person(zone, loop.index, character, limits) }}
+      {{ parts.person(zone, loop.index, character, limits, loop.index) }}
       {% endfor %}
     </div>
     <button type="button" class="secondary" data-add="person" data-zone="{{ zone }}">+ Человек</button>
@@ -38,12 +51,12 @@
     <details {{ "open" if photos.error or not photos.files }}>
       <summary>{{ "Другие фото или новое распознавание" if photos.files else "Добавить фото" }}</summary>
       <div class="again">
-        {% if photos.files %}<p class="muted">Распознавание заменит только эту часть. Остальные правки сохранятся.</p>{% endif %}
+        {% if photos.files %}<p class="muted">Новое распознавание заменит {{ "описание катастрофы и бункера" if zone == "scenario" else "людей и карты этой команды" }}, ваши правки в этой части пропадут. Новые фото заменят прежние, а не добавятся к ним.</p>{% endif %}
         {% if zone != "scenario" %}{{ parts.people_count(zone, state.team(zone), limits.MAX_PEOPLE) }}{% endif %}
-        {{ parts.photo_input(zone, "Выбрать новые фото", limits.MAX_PHOTOS) }}
-        <button name="action" value="recognize.{{ zone }}" class="secondary">Распознать новые фото</button>
+        {{ parts.photo_input(zone, label, "Выбрать новые фото", limits.MAX_PHOTOS) }}
+        <button name="action" value="recognize.{{ zone }}" class="secondary" data-again>Распознать новые фото</button>
         {% if photos.files %}
-        <button name="action" value="refresh.{{ zone }}" class="secondary">Распознать прежние фото ещё раз</button>
+        <button name="action" value="refresh.{{ zone }}" class="secondary" data-again>Распознать прежние фото ещё раз</button>
         {% endif %}
       </div>
     </details>

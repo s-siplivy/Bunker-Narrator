@@ -78,8 +78,12 @@ def test_full_game(client: TestClient, data_dir, reserve: int) -> None:
     assert "Зам+ок" not in page
     photo = f"/sessions/1/photos/{state.photos['main'].files[0]}"
     assert photo in page
-    assert client.get(photo).headers["content-type"] == "image/jpeg"
-    assert "Готова" in client.get("/").text
+    small, whole = client.get(f"{photo}?small=1"), client.get(photo)
+    for answer in (small, whole):
+        assert answer.headers["content-type"] == "image/jpeg"
+        assert "immutable" in answer.headers["cache-control"]
+    games = client.get("/").text
+    assert "Готова" in games and "Ядерная зима" in games
     # The photos and the MP3, nothing temporary.
     names = {name for zone in state.photos.values() for name in zone.files}
     assert {path.name for path in (data_dir / "sessions" / "1").iterdir()} == names | {
@@ -101,7 +105,8 @@ def test_lost_game_has_an_epilogue_and_no_final(client: TestClient) -> None:
     status, state = stored()
     assert status == Status.DONE and state.simulation.main.lost and state.final is None
     assert list(state.chapters) == ["main"] and state.chapters["main"].epilogue
-    assert "Бункер погиб вместе со всеми" in client.get("/sessions/1").text
+    page = client.get("/sessions/1").text
+    assert "Бункер погиб вместе со всеми" in page and "До финала не дошёл" in page
     assert {line.role for line in state.chapters["main"].epilogue} == {"narrator"}
 
 
@@ -261,6 +266,7 @@ def test_failed_audio_is_retried_without_the_llm(
     page = client.get("/sessions/1").text
     assert "Озвучиваю историю: 12 из 60…" in reports[0]
     assert status == Status.FAILED and shown in page and "secret" not in page
+    assert "Озвучивается заново" not in client.get("/").text  # there is no recording yet
     assert "Тон истории" not in page  # the story is written, so the options are useless
     assert not list((data_dir / "sessions" / "1").glob("story*"))
 
@@ -322,6 +328,7 @@ def test_retry_continues_without_new_rolls(
     assert status == Status.FAILED and before.error in page and "secret" not in page
     assert (before.simulation is None) == (stage is AssessmentInput)
     assert ("Вернуться к карточкам" in page) == (stage is AssessmentInput)
+    assert "Длина истории" in page  # no chapter is written yet
 
     monkeypatch.setattr(DemoProvider, "complete", record)
     client.post("/sessions/1/retry", data={"tone": "serious", "wishes": "Мягче"})
@@ -336,6 +343,26 @@ def test_retry_continues_without_new_rolls(
         assert after.simulation == before.simulation
     if before.final:
         assert after.final == before.final
+
+
+def test_length_stays_once_a_chapter_is_written(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send(client, review_form(start(client, scenario=1, main=1, reserve=1)), "confirm")
+    complete = DemoProvider.complete
+
+    def fail(self: DemoProvider, request) -> str:
+        if isinstance(request.data, ChapterInput) and request.data.chapter == "reserve":
+            raise UnavailableError
+        return complete(self, request)
+
+    monkeypatch.setattr(DemoProvider, "complete", fail)
+    work(client)
+    page = client.get("/sessions/1").text
+    assert list(stored()[1].chapters) == ["main"]
+    assert "Тон истории" in page and "Длина истории" not in page
+    client.post("/sessions/1/retry", data={"length": "brief", "tone": "epic"})
+    assert (stored()[1].length, stored()[1].tone) == ("normal", "epic")
 
 
 def test_cards_can_be_edited_until_the_dice_are_rolled(
@@ -529,6 +556,25 @@ def test_recognise_again_bypasses_the_cache_and_keeps_cards_on_failure(
     assert len(asked) == 2
     # Saving means that the user is content with the cards.
     assert "не нашлось карточек" not in send(client, form, "save").text
+
+
+def test_all_unread_photos_are_tried_again_at_once(client: TestClient) -> None:
+    client.post("/admin/llm", data={"provider": "claude"})
+    assert "Ключ API не задан" in client.get("/sessions/new").text
+    page = start(client, main=1, scenario=1, reserve=1)
+    assert "Фото не прочитались" in page and page.count("Ключ API не задан") == 1
+
+    client.post("/admin/llm", data={"provider": "demo"})
+    assert "Ключ API не задан" not in client.get("/sessions/new").text
+    # Typed cards settle the error of a zone, but whoever presses this button wants the photos.
+    form = review_form(page) | {"main.new1.name": "исчезнет", "wishes": "Не потеряй"}
+    assert "Читаю карточки" in send(client, form, "refresh.all").text
+    work(client)
+    status, state = stored()
+    assert status == Status.REVIEW and state.wishes == "Не потеряй"
+    assert state.catastrophe and state.reserve.characters
+    assert state.main.characters[0].name == "хирург"
+    assert "Фото не прочитались" not in client.get("/sessions/1").text
 
 
 def test_generation_needs_complete_cards(client: TestClient) -> None:
@@ -728,7 +774,7 @@ def test_users_see_only_their_own_sessions(client: TestClient) -> None:
 
     before = stored()
     assert "Игра 1" not in other.get("/").text
-    for path in ("/sessions/1", photo, audio):
+    for path in ("/sessions/1", photo, f"{photo}?small=1", audio):
         assert other.get(path).status_code == 404
     for path in ("review", "retry", "edit"):
         assert other.post(f"/sessions/1/{path}", data={"action": "save"}).status_code == 404
