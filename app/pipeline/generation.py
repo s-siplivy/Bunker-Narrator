@@ -218,7 +218,9 @@ def _assess(
         modifier_limit=state.settings.modifier_limit,
         ignored_effect=IGNORED_EFFECT,
     )
-    answer = stages.assess_events(tools.provider(), data, tools.instructions.assessment)
+    answer = stages.assess_events(
+        tools.provider(), data, tools.instructions.assessment, _has_reserve(state)
+    )
     return [EventAssessment.model_validate(e.model_dump()) for e in answer.events]
 
 
@@ -315,7 +317,7 @@ def _story_stage(key: str, label: str, applies: Callable[[SessionState], bool]) 
             wishes=state.wishes,
         )
         state.chapters[key] = stages.write_chapter(
-            tools.provider(), data, state.tone, tools.instructions.stories
+            tools.provider(), data, state.tone, tools.instructions.stories, len(chapters) > 1
         )
 
     return Stage(f"story_{key}", label, run, applies)

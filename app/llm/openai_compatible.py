@@ -5,6 +5,7 @@ Parameters that Gemini does not document, such as a token limit, are left out.
 """
 
 import base64
+import re
 from typing import Any
 
 import httpx2
@@ -20,7 +21,7 @@ from app.llm.errors import (
     error_from_status,
     malformed_response,
 )
-from app.llm.provider import IMAGE_TYPE, Request, http_timeout
+from app.llm.provider import IMAGE_TYPE, Report, Request, Usage, http_timeout
 
 OPENAI_URL = "https://api.openai.com/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -46,9 +47,11 @@ class OpenAiProvider:
         model: str,
         timeout: float,
         transport: httpx2.BaseTransport | None = None,
+        report: Report = lambda usage: None,
     ) -> None:
         self.name = name
         self.model = model
+        self._report = report
         self._client = openai.OpenAI(
             base_url=base_url,
             api_key=key,
@@ -63,14 +66,25 @@ class OpenAiProvider:
             "strict": True,
             "schema": request.answer_schema,
         }
+        instructions: Any = request.instructions
+        options: dict[str, Any] = {}
+        if self.name == "openai" and _has_cache_breakpoints(self.model):
+            # By default everything we send would be written to the cache, for 1.25 of its price.
+            options["prompt_cache_options"] = {"mode": "explicit"}
+            if request.repeats_instructions:
+                end = {"mode": "explicit"}
+                instructions = [
+                    {"type": "text", "text": instructions, "prompt_cache_breakpoint": end}
+                ]
         try:
             completion = self._client.chat.completions.create(
                 model=self.model,
                 messages=[
-                    {"role": "system", "content": request.instructions},
+                    {"role": "system", "content": instructions},
                     {"role": "user", "content": _content(request)},
                 ],
                 response_format={"type": "json_schema", "json_schema": schema},
+                **options,
             )
         except openai.APIStatusError as error:
             # Not error.message: it is empty for Gemini, which wraps the error in a list.
@@ -81,10 +95,36 @@ class OpenAiProvider:
             raise UnavailableError from None
         except ValueError:  # broken JSON
             raise malformed_response(self.name) from None
+        if usage := _usage(completion, self.model):
+            self._report(usage)
         try:
             return _read(completion)
         except (AttributeError, TypeError):  # the SDK does not validate responses
             raise malformed_response(self.name) from None
+
+
+def _has_cache_breakpoints(model: str) -> bool:
+    """Whether we choose what is cached: since GPT-5.6. Older models cache for free on their own."""
+    version = re.match(r"gpt-(\d+)(?:\.(\d+))?\b", model)
+    return version is not None and (int(version[1]), int(version[2] or 0)) >= (5, 6)
+
+
+def _usage(completion: Any, model: str) -> Usage | None:
+    try:
+        usage = completion.usage
+        details = usage.prompt_tokens_details
+        cache_read = (details and details.cached_tokens) or 0
+        cache_write = (details and details.cache_write_tokens) or 0
+        return Usage(
+            model=model,
+            input=usage.prompt_tokens - cache_read - cache_write,
+            cache_read=cache_read,
+            cache_write=cache_write,
+            # Gemini may count thinking only in the total.
+            output=max(usage.completion_tokens, (usage.total_tokens or 0) - usage.prompt_tokens),
+        )
+    except (AttributeError, TypeError):  # the SDK does not validate responses
+        return None
 
 
 def _read(completion: Any) -> str:
@@ -106,5 +146,4 @@ def _content(request: Request[Any]) -> list[Any]:
         url = f"data:{IMAGE_TYPE};base64,{base64.b64encode(photo).decode()}"
         content.append({"type": "text", "text": f"Photo {number}:"})
         content.append({"type": "image_url", "image_url": {"url": url}})
-    content.append({"type": "text", "text": request.data_text})
-    return content
+    return content + [{"type": "text", "text": text} for text in request.texts]

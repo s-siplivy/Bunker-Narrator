@@ -73,6 +73,21 @@
 {% endcall %}
 {% endmacro %}
 
+{% macro usage(usage) %}
+{% if usage %}
+<details class="card usage">
+  <summary>Токены: {{ usage.total }}</summary>
+  <dl>
+    {% for group in usage.groups %}
+    <dt>{{ group.label }}: {{ group.total }}</dt>
+    <dd class="muted">{{ group.parts }}</dd>
+    {% endfor %}
+  </dl>
+  <p class="muted">Модель: {{ usage.models | join(", ") }}. Посчитано по ценам на момент игры. Точную сумму показывает сервис.</p>
+</details>
+{% endif %}
+{% endmacro %}
+
 {% macro date(session) %}
 <time datetime="{{ session.created_at | replace(' ', 'T') }}Z">{{ session.created_at[:10] }}</time>
 {%- endmacro %}

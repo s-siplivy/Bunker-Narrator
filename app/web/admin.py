@@ -1,5 +1,6 @@
 """Admin pages: LLM settings and cache, instructions, defaults of a new game, session history."""
 
+from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
@@ -13,6 +14,7 @@ from app.core.settings import load_settings, save_settings
 from app.game.settings import GameSettings
 from app.llm.cache import cache_size, clear_cache
 from app.llm.errors import LlmError
+from app.llm.prices import KNOWN_PRICES, PRICES_DATE, Price, find_price
 from app.llm.settings import SECTION, SERVICES, LlmSettings, create_provider
 from app.llm.stages import check_connection
 from app.pipeline.lengths import LENGTHS
@@ -22,11 +24,13 @@ from app.pipeline.settings import (
     Instructions,
     NewGameDefaults,
 )
+from app.pipeline.usage import Call, fill_missing_prices, load_usage
 from app.web import forms
 from app.web.auth import AdminUser
 from app.web.forms import UploadForm
 from app.web.sessions import STATUS_LABELS
 from app.web.templating import templates
+from app.web.usage import sum_up
 
 router = APIRouter(prefix="/admin")
 
@@ -36,6 +40,12 @@ INSTRUCTION_LABELS = {
     "events": "События",
     "assessment": "Оценка карт, в том числе в финале",
     "stories": "Истории",
+}
+PRICE_LABELS = {
+    "input": "Вход (запрос)",
+    "output": "Выход (ответ и размышления)",
+    "cache_read": "Вход из кэша (чтение)",
+    "cache_write": "Запись в кэш (если её считают отдельно)",
 }
 
 
@@ -105,6 +115,49 @@ def _store_llm(request: Request, form: LlmForm) -> str:
     return ""
 
 
+@router.post("/llm/prices")
+def save_prices(request: Request, user: AdminUser, form: UploadForm) -> Response:
+    """Save the prices of the models. An empty field brings back the official price, if any."""
+    settings = _load(request, SECTION, LlmSettings)
+    prices, bad = dict(settings.prices), []
+    for model in _priced_models(settings):
+        if f"{model}.input" not in form:  # chosen after the page was opened
+            continue
+        prices.pop(model, None)
+        official = KNOWN_PRICES.get(model)
+        values = official.model_dump() if official else {}
+        sent = {n: v.replace(",", ".") for n, v in _sent_prices(form, model).items() if v}
+        if not sent:
+            continue
+        try:
+            price = Price.model_validate(values | sent)
+        except ValidationError:
+            bad.append(model)
+            continue
+        if price != official:
+            prices[model] = price
+    if bad:
+        error = (
+            f"Не сохранено. Проверьте цены: {', '.join(bad)}. Нужны числа, цены входа и выхода"
+            " обязательны."
+        )
+        return _llm_page(request, user, error=error, form=form, bad_prices=bad)
+    _save(request, SECTION, LlmSettings, {"prices": prices})
+    with db.connect(request.app.state.config.db_path) as conn:
+        fill_missing_prices(conn, prices)
+    return RedirectResponse("/admin/llm?saved=1", status_code=303)
+
+
+def _priced_models(settings: LlmSettings) -> list[str]:
+    """List the chosen models first, then all others that have a price."""
+    chosen = [getattr(settings, f"{name}_model") for name in SERVICES]
+    return list(dict.fromkeys([*chosen, *KNOWN_PRICES, *settings.prices]))
+
+
+def _sent_prices(form: UploadForm, model: str) -> dict[str, str]:
+    return {name: forms.read_text(form, f"{model}.{name}", 12) for name in PRICE_LABELS}
+
+
 @router.post("/llm/clear-cache")
 def forget_answers(request: Request, user: AdminUser) -> Response:
     """Clear the cache of recognised photos."""
@@ -159,8 +212,19 @@ def history(request: Request, user: AdminUser) -> Response:
     config = request.app.state.config
     with db.connect(config.db_path) as conn:
         found = sessions.list_sessions(conn, user)
+        ids = {session.id for session in found}
+        calls = [call for call in load_usage(conn) if call.session_id in ids]
+    calls_of: dict[int, list[Call]] = {}
+    for call in calls:
+        calls_of.setdefault(call.session_id, []).append(call)
     sizes = {session.id: _size(config.session_dir(session.id)) for session in found}
-    context = {"sessions": found, "sizes": sizes, "labels": STATUS_LABELS}
+    context = {
+        "sessions": found,
+        "sizes": sizes,
+        "labels": STATUS_LABELS,
+        "usages": {number: sum_up(own) for number, own in calls_of.items()},
+        "usage_total": sum_up(calls) if calls else "",
+    }
     return _page(request, user, "history.html", context)
 
 
@@ -212,7 +276,15 @@ def _new_game_page(
     return _page(request, user, "new_game.html", context, 400 if errors else 200)
 
 
-def _llm_page(request: Request, user: AdminUser, notice: str = "", error: str = "") -> Response:
+def _llm_page(
+    request: Request,
+    user: AdminUser,
+    notice: str = "",
+    error: str = "",
+    form: UploadForm | None = None,
+    bad_prices: Iterable[str] = (),
+) -> Response:
+    """Show the page. form and bad_prices are the prices that could not be saved."""
     settings = _load(request, SECTION, LlmSettings)
     cached_answers, cached_bytes = cache_size(request.app.state.config.db_path)
     services = [
@@ -225,7 +297,24 @@ def _llm_page(request: Request, user: AdminUser, notice: str = "", error: str = 
         }
         for name, service in SERVICES.items()
     ]
+    chosen_model = getattr(settings, f"{settings.provider}_model", "")
+    prices = []
+    for model in _priced_models(settings):
+        price = find_price(model, settings.prices)
+        fields = {n: _format_price(getattr(price, n, None)) for n in PRICE_LABELS}
+        prices.append(
+            {
+                "name": model,
+                "label": f"${fields['input']} / ${fields['output']}" if price else "",
+                "fields": _sent_prices(form, model) if form else fields,
+                "is_chosen": model == chosen_model,
+                "has_error": model in bad_prices,
+            }
+        )
     context = {
+        "prices": prices,
+        "prices_date": PRICES_DATE,
+        "price_labels": PRICE_LABELS,
         "provider": settings.provider,
         "services": services,
         "cached_answers": cached_answers,
@@ -234,3 +323,7 @@ def _llm_page(request: Request, user: AdminUser, notice: str = "", error: str = 
         "error": error,
     }
     return _page(request, user, "llm.html", context, 400 if error else 200)
+
+
+def _format_price(dollars: float | None) -> str:
+    return "" if dollars is None else f"{dollars:.6f}".rstrip("0").rstrip(".").replace(".", ",")

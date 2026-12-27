@@ -38,6 +38,24 @@
     <button class="secondary" formaction="/admin/llm/test">Сохранить и проверить связь</button>
   </div>
 </form>
+<form class="card prices" id="prices" method="post" action="/admin/llm/prices" autocomplete="off">
+  <h2>Цены</h2>
+  <p class="muted">Доллары США за миллион токенов. По ним считается стоимость игры. Официальные цены на {{ prices_date }} уже вписаны: пустое поле вернёт такую цену. Если её нет, кэш считается по цене входа.</p>
+  {% for model in prices %}
+  <details {{ "open" if model.is_chosen and not model.label or model.has_error }}>
+    <summary>{{ model.name }}: {{ model.label or "цена не задана" }}</summary>
+    <div class="settings">
+      {% for name, label in price_labels.items() %}
+      <label>{{ label }}
+        <input name="{{ model.name }}.{{ name }}" value="{{ model.fields[name] }}" inputmode="decimal" maxlength="12">
+      </label>
+      {% endfor %}
+    </div>
+  </details>
+  {% endfor %}
+  <p class="muted">Игры, сыгранные раньше, сохраняют прежнюю стоимость. Если цены у модели не было, она посчитается сейчас.</p>
+  <button>Сохранить цены</button>
+</form>
 <section class="card compact">
   <h2>Кэш распознавания</h2>
   <p class="muted">Одни и те же фото не оплачиваются дважды. Сохранено ответов: {{ cached_answers }}, {{ cached_bytes | size }}.</p>

@@ -53,6 +53,23 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    (
+        # One row for every answer of an LLM that is billed. price is the JSON of the prices at that
+        # time, so that new prices do not change old games; NULL when the model had none.
+        """
+        CREATE TABLE llm_usage (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+            stage TEXT NOT NULL,
+            model TEXT NOT NULL,
+            input INTEGER NOT NULL,
+            cache_read INTEGER NOT NULL,
+            cache_write INTEGER NOT NULL,
+            output INTEGER NOT NULL,
+            price TEXT
+        )
+        """,
+    ),
 )
 
 

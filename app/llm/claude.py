@@ -17,7 +17,7 @@ from app.llm.errors import (
     error_from_status,
     malformed_response,
 )
-from app.llm.provider import IMAGE_TYPE, Request, http_timeout
+from app.llm.provider import IMAGE_TYPE, Report, Request, Usage, http_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -26,14 +26,24 @@ CLAUDE_URL = "https://api.anthropic.com"
 # Thinking counts too. The SDK expects up to 15 minutes for this many tokens without streaming.
 MAX_TOKENS = 32_000
 
+# Refusals of these categories are billed even when there was no output, all others are not:
+# https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing
+BILLED_REFUSALS = ("bio", "frontier_llm", "reasoning_extraction")
+
 
 class ClaudeProvider:
     name = "claude"
 
     def __init__(
-        self, key: str, model: str, timeout: float, transport: httpx2.BaseTransport | None = None
+        self,
+        key: str,
+        model: str,
+        timeout: float,
+        transport: httpx2.BaseTransport | None = None,
+        report: Report = lambda usage: None,
     ) -> None:
         self.model = model
+        self._report = report
         self._client = anthropic.Anthropic(
             base_url=CLAUDE_URL,
             api_key=key,
@@ -50,7 +60,7 @@ class ClaudeProvider:
             message = self._client.beta.messages.create(
                 model=self.model,
                 max_tokens=MAX_TOKENS,
-                system=request.instructions,
+                system=_system(request),
                 messages=[{"role": "user", "content": _content(request)}],
                 output_config={
                     "effort": "medium",
@@ -69,6 +79,8 @@ class ClaudeProvider:
             raise UnavailableError from None
         except ValueError:  # broken JSON
             raise malformed_response(self.name) from None
+        for usage in _usages(message, self.model):
+            self._report(usage)
         try:
             return _read(message)
         except (AttributeError, TypeError):  # the SDK does not validate responses
@@ -88,6 +100,39 @@ def _read(message: Any) -> str:
     return texts[-1]
 
 
+def _usages(message: Any, requested: str) -> list[Usage]:
+    """Return the billed tokens of every model that worked on the answer."""
+    try:
+        # Why each attempt was declined, in order. The last attempt may be the answer instead.
+        refusals = [block.trigger.category for block in message.content if block.type == "fallback"]
+        if message.stop_reason == "refusal":
+            refusals.append(message.stop_details.category if message.stop_details else None)
+        attempts = message.usage.iterations or [message.usage]
+        usages = []
+        for number, attempt in enumerate(attempts):
+            was_refused = number < len(refusals)
+            if (
+                was_refused
+                and not attempt.output_tokens
+                and refusals[number] not in BILLED_REFUSALS
+            ):
+                continue
+            # The name as we know it: the service may add a date to it.
+            is_requested = number == 0 and getattr(attempt, "type", "message") == "message"
+            usages.append(
+                Usage(
+                    model=requested if is_requested else attempt.model,
+                    input=attempt.input_tokens,
+                    cache_read=attempt.cache_read_input_tokens or 0,
+                    cache_write=attempt.cache_creation_input_tokens or 0,
+                    output=attempt.output_tokens,
+                )
+            )
+        return usages
+    except (AttributeError, TypeError):  # the SDK does not validate responses
+        return []
+
+
 def _give_up_on_read_timeout(request: Any, call_next: anthropic.CallNext) -> Any:
     """Stop the SDK from repeating, and paying for, a generation that is only slow."""
     try:
@@ -96,6 +141,14 @@ def _give_up_on_read_timeout(request: Any, call_next: anthropic.CallNext) -> Any
         if isinstance(error.__cause__, httpx2.ReadTimeout):
             raise TooSlowError from None
         raise
+
+
+def _system(request: Request[Any]) -> Any:
+    if not request.repeats_instructions:
+        return request.instructions
+    # The answer schema is a part of this prefix. It does not change within a stage either.
+    cached = {"type": "ephemeral"}  # for 5 minutes, and again after every read
+    return [{"type": "text", "text": request.instructions, "cache_control": cached}]
 
 
 def _content(request: Request[Any]) -> list[Any]:
@@ -108,5 +161,4 @@ def _content(request: Request[Any]) -> list[Any]:
         }
         content.append({"type": "text", "text": f"Photo {number}:"})
         content.append({"type": "image", "source": source})
-    content.append({"type": "text", "text": request.data_text})
-    return content
+    return content + [{"type": "text", "text": text} for text in request.texts]

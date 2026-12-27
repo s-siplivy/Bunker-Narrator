@@ -6,7 +6,9 @@ nothing else has to be recovered.
 
 import logging
 import shutil
+import sqlite3
 import threading
+from functools import partial
 from random import Random, SystemRandom
 
 from app.core import db
@@ -23,13 +25,15 @@ from app.core.sessions import (
 )
 from app.core.settings import load_settings
 from app.llm.errors import LlmError
-from app.llm.provider import Provider
+from app.llm.prices import find_price
+from app.llm.provider import Provider, Usage
 from app.llm.settings import SECTION, LlmSettings, create_provider
 from app.pipeline.generation import Tools, next_stage
 from app.pipeline.photos import directory_lock
 from app.pipeline.recognition import next_zone, recognize_zone
 from app.pipeline.settings import INSTRUCTIONS_SECTION, Instructions
 from app.pipeline.state import SessionState, load_state
+from app.pipeline.usage import save_usage
 from app.speech.errors import SpeechError
 
 logger = logging.getLogger(__name__)
@@ -158,7 +162,7 @@ class Worker:
                 recognize_zone(
                     state,
                     zone,
-                    self._provider(),
+                    self._provider(session, f"recognition_{zone}"),
                     self._config.db_path,
                     self._config.session_dir(session.id),
                 )
@@ -174,7 +178,7 @@ class Worker:
         if stage:
             try:
                 _check_attempts(session)
-                stage.run(state, self._tools(session))
+                stage.run(state, self._tools(session, stage.name))
             except _StoppedError:
                 raise  # not a failure: the stage starts again after the restart
             except Exception as error:
@@ -186,7 +190,7 @@ class Worker:
             state.completed.append(stage.name)
         return (Status.GENERATING if next_stage(state) else Status.DONE), state
 
-    def _tools(self, session: Session) -> Tools:
+    def _tools(self, session: Session, stage: str) -> Tools:
         def report(text: str) -> None:
             # The speech engine crashes when the process exits while it runs.
             if self._stopping.is_set():
@@ -196,7 +200,7 @@ class Worker:
         with db.connect(self._config.db_path) as conn:
             instructions = load_settings(conn, self._secret, INSTRUCTIONS_SECTION, Instructions)
         return Tools(
-            provider=self._provider,
+            provider=partial(self._provider, session, stage),
             instructions=instructions,
             rng=self._rng,
             directory=self._config.session_dir(session.id),
@@ -204,11 +208,21 @@ class Worker:
             report=report,
         )
 
-    def _provider(self) -> Provider:
+    def _provider(self, session: Session, stage: str) -> Provider:
         # Read again for every stage, so that a retry uses a corrected key.
         with db.connect(self._config.db_path) as conn:
             settings = load_settings(conn, self._secret, SECTION, LlmSettings)
-        return create_provider(settings)
+
+        def report(usage: Usage) -> None:
+            # At once and apart from the state: a stage that fails later has been paid for too.
+            try:
+                with db.connect(self._config.db_path) as conn:
+                    price = find_price(usage.model, settings.prices)
+                    save_usage(conn, session.id, stage, usage, price)
+            except sqlite3.Error:  # not worth losing the answer
+                logger.exception("session %s: the usage of a call was not saved", session.id)
+
+        return create_provider(settings, report=report)
 
 
 class _StoppedError(Exception):

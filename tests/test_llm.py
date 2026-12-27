@@ -102,8 +102,8 @@ def test_invalid_answer_is_asked_again_with_the_error(bad: Any, reason: str) -> 
 
     assert len(answer.main_events) == 2
     first, second = provider.requests
-    assert reason in second.instructions and reason not in first.instructions
-    assert second.data == first.data
+    assert reason in second.correction and not first.correction
+    assert (second.instructions, second.data) == (first.instructions, first.data)
 
 
 def test_second_invalid_answer_is_an_error() -> None:
@@ -144,12 +144,12 @@ def test_assessment_with_unknown_ids_is_rejected() -> None:
 
     provider = FakeProvider(answer("врач", "t1"), answer("c1", "t1"))
     assert stages.assess_events(provider, data).events[0].participants == ["c1"]
-    assert "врач" in provider.requests[1].instructions
+    assert "врач" in provider.requests[1].correction
 
     provider = FakeProvider(*[answer("c1", "c1")] * 2)
     with pytest.raises(errors.InvalidAnswerError):
         stages.assess_events(provider, data)
-    assert "a card, a reward or a consequence" in provider.requests[1].instructions
+    assert "a card, a reward or a consequence" in provider.requests[1].correction
 
 
 def test_story_lines_need_a_known_role_and_the_requested_epilogue() -> None:
@@ -181,7 +181,7 @@ def test_story_lines_need_a_known_role_and_the_requested_epilogue() -> None:
     ]
     provider = FakeProvider(answer("c1", last="c1"), answer("narrator"))
     stages.write_chapter(provider, data, "serious")
-    assert 'no line of the "narrator" in: event e1, epilogue' in provider.requests[1].instructions
+    assert 'no line of the "narrator" in: event e1, epilogue' in provider.requests[1].correction
     bad = answer("narrator", epilogue=False)
     with pytest.raises(errors.InvalidAnswerError):
         stages.write_chapter(FakeProvider(bad, bad), data, "serious")
@@ -228,7 +228,7 @@ def test_the_dead_may_speak_last_words_but_not_later() -> None:
     for bad, where in ((answer("c1", "c2"), "event e2"), (answer("c2", "c1"), "epilogue")):
         provider = FakeProvider(bad, answer("c2", "c2"))
         stages.write_chapter(provider, data, "serious")
-        assert f"{where}: ['c1'] are gone by then" in provider.requests[1].instructions
+        assert f"{where}: ['c1'] are gone by then" in provider.requests[1].correction
 
     lost = data.model_copy(update={"events": data.events[:1], "bunker_lost": True})
     last = {"event_id": "e1", "introduction": "Горит.", "lines": lines("c2")}
@@ -238,7 +238,7 @@ def test_the_dead_may_speak_last_words_but_not_later() -> None:
     )
     provider = FakeProvider(bad, good)
     stages.write_chapter(provider, lost, "serious")
-    assert "epilogue: ['c2'] are gone by then" in provider.requests[1].instructions
+    assert "epilogue: ['c2'] are gone by then" in provider.requests[1].correction
 
 
 # --- Prompts
@@ -424,7 +424,8 @@ def test_openai_and_gemini_request(name: str, url: str, model: str) -> None:
 
     assert str(request.url) == url
     assert request.headers["authorization"] == f"Bearer {KEY}"
-    assert body.keys() == {"model", "messages", "response_format"}
+    options = {"prompt_cache_options"} if name == "openai" else set()
+    assert body.keys() == {"model", "messages", "response_format"} | options
     assert body["model"] == model
     system, user = body["messages"]
     assert system == {"role": "system", "content": "Rules."}

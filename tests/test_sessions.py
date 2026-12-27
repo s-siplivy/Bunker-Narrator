@@ -179,7 +179,7 @@ def test_time_has_to_go_on(
         answer = complete(self, request)
         if not isinstance(request.data, EventsInput):
             return answer
-        corrections.append(request.instructions)
+        corrections.append(request.correction)
         if len(corrections) > 1:
             return answer
         answer = json.loads(answer)
