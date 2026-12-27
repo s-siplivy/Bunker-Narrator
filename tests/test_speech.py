@@ -155,7 +155,10 @@ def test_real_model(tmp_path: Path) -> None:
     if not directory or not (Path(directory) / model.FILE).exists():
         pytest.skip("no BUNKER_TEST_MODELS")
     nasty = ["б", "ё", "а" * 400, "+а +а", "хм…", "б-б-б", "<speak> & ]]>", "Да?!", "+" * 50 + "я"]
-    lines = [Line(text, voice) for voice in VOICES for text in nasty]
+    # Every speaker reads everything; the other voices only change the rate and the pitch.
+    speakers = {voice.speaker: voice for voice in VOICES}.values()
+    lines = [Line(text, voice) for voice in speakers for text in nasty]
+    lines += [Line("Да?!", voice) for voice in VOICES if voice not in speakers]
     with open_silero(Path(directory)) as say:
         audio, _ = record_all([*lines, Pause(0.2)], say, tmp_path / "a.mp3")
     assert np.abs(audio).max() < 1 and len(audio) > 60 * SAMPLE_RATE

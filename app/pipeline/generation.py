@@ -7,7 +7,7 @@ a retry goes on with the stage that failed and finds the rolls of the earlier on
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from pathlib import Path
 from random import Random
 
@@ -84,11 +84,20 @@ class Stage:
     label: str  # for the progress page
     run: Callable[[SessionState, Tools], None]
     applies: Callable[[SessionState], bool] = lambda state: True
+    # The only field of the state that run changes. Set for neighbouring stages that do not need
+    # each other's result, so that they can run at the same time.
+    result: str = ""
 
 
 def next_stage(state: SessionState) -> Stage | None:
     """Return the first stage that is not finished; None when the game is complete."""
-    return next((s for s in planned_stages(state) if s.name not in state.completed), None)
+    return next(iter(next_stages(state)), None)
+
+
+def next_stages(state: SessionState) -> list[Stage]:
+    """Return the first unfinished stage and those that can run at the same time."""
+    unfinished = [s for s in planned_stages(state) if s.name not in state.completed]
+    return list(takewhile(lambda stage: stage.result, unfinished)) or unfinished[:1]
 
 
 def is_story_unfinished(state: SessionState) -> bool:
@@ -226,9 +235,7 @@ def _assess(
         modifier_limit=state.settings.modifier_limit,
         ignored_effect=IGNORED_EFFECT,
     )
-    answer = stages.assess_events(
-        tools.provider(), data, tools.instructions.assessment, _has_reserve(state)
-    )
+    answer = stages.assess_events(tools.provider(), data, tools.instructions.assessment)
     return [EventAssessment.model_validate(e.model_dump()) for e in answer.events]
 
 
@@ -402,8 +409,19 @@ def _may_have_final(state: SessionState) -> bool:
 
 STAGES = (
     Stage("events", "Придумываю события", _invent_events),
-    Stage("assessment_main", "Оцениваю основную команду", _assess_main),
-    Stage("assessment_reserve", "Оцениваю резервную команду", _assess_reserve, _has_reserve),
+    Stage(
+        "assessment_main",
+        "Оцениваю основную команду",
+        _assess_main,
+        result="main_assessments",
+    ),
+    Stage(
+        "assessment_reserve",
+        "Оцениваю резервную команду",
+        _assess_reserve,
+        _has_reserve,
+        result="reserve_assessments",
+    ),
     Stage("simulation", "Бросаю кубик", _simulate),
     Stage("final", "Разыгрываю финал", _play_final, _may_have_final),
     Stage("voices", "Раздаю голоса", _assign_voices),

@@ -3,8 +3,9 @@
 Recognition is cached. Creative stages are not, otherwise every game would get the same events;
 the caller stores their results.
 
-repeats_instructions tells that the same stage runs several times in a game, once for each team or
-chapter, so the provider should keep its instructions in the prompt cache.
+Only the stories use the prompt cache of the provider (repeats_instructions): their chapters are
+written one after another. The requests of the other stages are sent once or at the same time, when
+a cache entry would be paid for and never read.
 """
 
 from collections.abc import Callable, Iterable
@@ -60,16 +61,9 @@ def recognize_team(
     photos: list[bytes],
     data: TeamInput,
     refresh: bool = False,
-    repeats_instructions: bool = False,
 ) -> TeamAnswer:
     """Read the characters of one team from JPEG photos. refresh ignores the cached answer."""
-    request = Request(
-        _prompt("recognize_team"),
-        data,
-        TeamAnswer,
-        tuple(photos),
-        repeats_instructions=repeats_instructions,
-    )
+    request = Request(_prompt("recognize_team"), data, TeamAnswer, tuple(photos))
     return ask_cached(db_path, provider, request, lambda a: bool(a.characters), refresh)
 
 
@@ -103,10 +97,7 @@ def invent_events(
 
 
 def assess_events(
-    provider: Provider,
-    data: AssessmentInput,
-    admin_instructions: str = "",
-    repeats_instructions: bool = False,
+    provider: Provider, data: AssessmentInput, admin_instructions: str = ""
 ) -> AssessmentAnswer:
     """Judge how the cards of one team affect each of its events."""
     characters = {c.id for c in data.characters}
@@ -128,14 +119,7 @@ def assess_events(
             )
 
     instructions = _prompt("assessment", admin_instructions=admin_instructions)
-    request = Request(
-        instructions,
-        data,
-        AssessmentAnswer,
-        check=check,
-        repeats_instructions=repeats_instructions,
-    )
-    return ask(provider, request)
+    return ask(provider, Request(instructions, data, AssessmentAnswer, check=check))
 
 
 def assess_final(

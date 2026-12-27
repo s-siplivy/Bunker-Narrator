@@ -273,9 +273,9 @@ def calls() -> list[Call]:
 def test_bill_of_a_game(game: TestClient) -> None:
     form = review_form(start(game, scenario=1, main=1, reserve=1))
     # The same photos again: from our own cache for free, unless the user asks for a new reading.
-    assert [c.stage for c in calls()] == [
-        f"recognition_{z}" for z in ("scenario", "main", "reserve")
-    ]
+    # Requests that are sent at the same time are answered in any order.
+    zones = {f"recognition_{z}" for z in ("scenario", "main", "reserve")}
+    assert len(calls()) == 3 and {c.stage for c in calls()} == zones
     send(game, form, "refresh.main")
     work(game)
     assert len(calls()) == 4
@@ -284,17 +284,13 @@ def test_bill_of_a_game(game: TestClient) -> None:
     assert stored()[0] == Status.DONE
 
     stages = [c.stage for c in calls()][4:]
-    assert stages[:3] == ["events", "assessment_main", "assessment_reserve"]
+    assert stages[0] == "events" and set(stages[1:3]) == {"assessment_main", "assessment_reserve"}
     assert stages[-3:] == ["story_main", "story_reserve", "story_final"]
     assert len(game.bodies) == len(calls())
     marked = [
         c.stage for c, b in zip(calls(), game.bodies, strict=True) if "cache_control" in str(b)
     ]
-    assert marked == [
-        *("recognition_main", "recognition_reserve", "recognition_main"),
-        *("assessment_main", "assessment_reserve"),
-        *("story_main", "story_reserve", "story_final"),
-    ]
+    assert marked == ["story_main", "story_reserve", "story_final"]
 
     cost = f"{len(calls()) * (1000 * 4 + 500 * 20) / 1e6:.2f}".replace(".", ",")
     page = game.get("/sessions/1").text

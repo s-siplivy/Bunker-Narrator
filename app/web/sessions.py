@@ -19,12 +19,13 @@ from app.llm.tones import TONES
 from app.pipeline.generation import (
     is_story_unfinished,
     next_stage,
+    next_stages,
     planned_stages,
     voice_again,
 )
 from app.pipeline.lengths import LENGTHS
 from app.pipeline.photos import PhotoError, directory_lock, small_copy, store_photo
-from app.pipeline.recognition import next_zone
+from app.pipeline.recognition import pending_zones
 from app.pipeline.settings import NEW_GAME_SECTION, NewGameDefaults
 from app.pipeline.state import SessionState, Zone, ZonePhotos, load_state
 from app.pipeline.usage import load_usage
@@ -365,26 +366,25 @@ def _to_session(session_id: Id, query: str = "") -> Response:
 def _steps(session: Session, state: SessionState, progress: str) -> list[dict[str, str]]:
     """List the stages for the progress page; state is "done", "now" or "later".
 
-    progress says how far the current stage is, if it is known.
+    Several of them can be "now". progress says how far the current stage is, if it is known.
     """
     if session.status == Status.UPLOADING:
         return [{"label": "Сохраняю фото", "state": "now"}]
     if session.status == Status.RECOGNIZING:
-        current: Any = next_zone(state)
+        current: list[str] = list(pending_zones(state))
         steps = [
             (zone, f"Читаю карточки: {ZONE_LABELS[zone].lower()}", not state.photos[zone].pending)
             for zone in Zone
             if state.photos[zone].files
         ]
     else:
-        stage = next_stage(state)
-        current = stage.name if stage else None
+        current = [stage.name for stage in next_stages(state)]
         steps = [(s.name, s.label, s.name in state.completed) for s in planned_stages(state)]
     return [
         {
             "label": label,
-            "state": "done" if done else "now" if key == current else "later",
-            "detail": progress if key == current else "",
+            "state": "done" if done else "now" if key in current else "later",
+            "detail": progress if key in current else "",
         }
         for key, label, done in steps
     ]
