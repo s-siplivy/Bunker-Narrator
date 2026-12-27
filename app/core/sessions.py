@@ -120,6 +120,11 @@ def take_next(conn: sqlite3.Connection) -> Session | None:
     return _to_session(row)
 
 
+def reset_attempts(conn: sqlite3.Connection) -> None:
+    """Forget the attempts that were counted for stages still to be finished."""
+    conn.execute("UPDATE sessions SET attempts = 0")
+
+
 def _delete_where(conn: sqlite3.Connection, condition: str, value: object) -> None:
     # The form key is given up, so that the same form can be sent again after an error.
     conn.execute(

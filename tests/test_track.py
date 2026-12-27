@@ -153,13 +153,17 @@ def test_lost_game_without_a_reserve() -> None:
     lines = heard(game(bunker(event(Outcome.FAILURE, lives=0), lost=True)))
     assert lines[-6:] == [
         "system: Бункер теряет последнюю жизнь.",
-        "system: Основной бункер погиб.",
+        "system: Основной бункер погиб вместе со всеми, кто в нём был.",
         "system: Игра проиграна.",
         "*transition",
         "system: Эпилог.",
         "narrator: Конец.",
     ]
     assert not any("Резервный" in line or "Финал" in line for line in lines)
+
+    immortal = GameSettings(characters_can_die=False)
+    text = spoken(game(bunker(event(Outcome.FAILURE, lives=0), lost=True), settings=immortal))
+    assert "Основной бункер потерян, а с ним и вся группа." in text and "погиб" not in text
 
 
 @pytest.mark.parametrize(

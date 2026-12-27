@@ -42,7 +42,7 @@ STATUS_LABELS = {
     Status.DONE: "Готова",
 }
 CHANGED_ELSEWHERE = (
-    "Сессию уже изменили в другой вкладке. На странице ваш вариант: сохраните его ещё раз, чтобы он"
+    "Игру уже изменили в другой вкладке. На странице ваш вариант: сохраните его ещё раз, чтобы он"
     " заменил тот, или откройте страницу заново."
 )
 FormText = Annotated[str, Form()]
@@ -295,7 +295,7 @@ def _find(request: Request, user: User, session_id: int) -> Session:
     with db.connect(_config(request).db_path) as conn:
         session = sessions.get_session(conn, session_id, user)
     if session is None:
-        raise HTTPException(404, "Такой сессии нет.")
+        raise HTTPException(404, "Такой игры нет.")
     return session
 
 

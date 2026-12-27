@@ -7,7 +7,7 @@
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 <p class="muted">Исправьте всё, что прочиталось неверно. После начала игры карточки уже не изменить.</p>
 {% if repeated_names %}
-<p class="notice">Одинаковые имена: {{ repeated_names | join(", ") }}. Лучше сделать их разными, чтобы не запутаться в истории.</p>
+<p class="notice">Одинаковые подписи в поле «Кто это»: {{ repeated_names | join(", ") }}. Лучше сделать их разными, чтобы не запутаться в истории.</p>
 {% endif %}
 <form method="post" action="/sessions/{{ session.id }}/review" enctype="multipart/form-data" autocomplete="off" data-upload data-max-bytes="{{ limits.MAX_UPLOAD_BYTES }}">
   {# The first button of a form is the one that the Enter key presses. #}

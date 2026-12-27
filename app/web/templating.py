@@ -1,5 +1,6 @@
 """Shared template renderer."""
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -20,6 +21,13 @@ def format_size(size: int) -> str:
     return f"{size / 1_000_000:.1f} МБ".replace(".", ",")
 
 
+def _static_url(name: str) -> str:
+    """Return an address that changes with the file, so an update reaches every browser at once."""
+    version = hashlib.sha256((WEB_DIR / "static" / name).read_bytes()).hexdigest()[:12]
+    return f"/static/{name}?v={version}"
+
+
 templates = Jinja2Templates(WEB_DIR / "templates")
 templates.env.filters["plain"] = strip_stress
 templates.env.filters["size"] = format_size
+templates.env.globals["static_url"] = _static_url

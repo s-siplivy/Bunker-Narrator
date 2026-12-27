@@ -62,7 +62,27 @@ def llm_page(request: Request, user: AdminUser, saved: bool = False) -> Response
 
 @router.post("/llm")
 def save_llm(request: Request, user: AdminUser, form: Annotated[LlmForm, Form()]) -> Response:
-    """Save the LLM settings. An empty key field keeps the saved key."""
+    """Save the LLM settings."""
+    if error := _store_llm(request, form):
+        return _llm_page(request, user, error=error)
+    return RedirectResponse("/admin/llm?saved=1", status_code=303)
+
+
+@router.post("/llm/test")
+def test_llm(request: Request, user: AdminUser, form: Annotated[LlmForm, Form()]) -> Response:
+    """Save the LLM settings, then send one tiny request with them and show the result."""
+    if error := _store_llm(request, form):
+        return _llm_page(request, user, error=error)
+    settings = _load(request, SECTION, LlmSettings)
+    try:
+        check_connection(create_provider(settings, TEST_TIMEOUT))
+    except LlmError as error:
+        return _llm_page(request, user, error=f"Сохранено, но проверка не прошла. {error}")
+    return _llm_page(request, user, notice=f"{SAVED} Связь есть, модель отвечает.")
+
+
+def _store_llm(request: Request, form: LlmForm) -> str:
+    """Save the form; an empty key field keeps the saved key. Returns an error in Russian."""
     changes: dict[str, object] = {"provider": form.provider}
     for name, service in SERVICES.items():
         changes[f"{name}_model"] = getattr(form, f"{name}_model").strip() or service.models[0]
@@ -77,24 +97,12 @@ def save_llm(request: Request, user: AdminUser, form: Annotated[LlmForm, Form()]
         # Only the field names: the rest of the error may repeat the input.
         fields = {str(e["loc"][0]) for e in error.errors(include_input=False) if e["loc"]}
         bad_keys = [s.label for name, s in SERVICES.items() if f"{name}_key" in fields]
-        text = (
+        return (
             f"Не сохранено. В ключе есть недопустимые символы: {', '.join(bad_keys)}."
             if bad_keys
             else "Не сохранено. Проверьте выбранный сервис."
         )
-        return _llm_page(request, user, error=text)
-    return RedirectResponse("/admin/llm?saved=1", status_code=303)
-
-
-@router.post("/llm/test")
-def test_llm(request: Request, user: AdminUser) -> Response:
-    """Send one tiny request with the saved settings and show the result."""
-    settings = _load(request, SECTION, LlmSettings)
-    try:
-        check_connection(create_provider(settings, TEST_TIMEOUT))
-    except LlmError as error:
-        return _llm_page(request, user, error=f"Проверка не прошла. {error}")
-    return _llm_page(request, user, notice="Связь есть, модель отвечает.")
+    return ""
 
 
 @router.post("/llm/clear-cache")

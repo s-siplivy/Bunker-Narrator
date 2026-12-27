@@ -17,6 +17,7 @@ from app.core.sessions import (
     delete_unfinished_uploads,
     deleted_sessions,
     forget_session,
+    reset_attempts,
     save_session,
     take_next,
 )
@@ -35,7 +36,9 @@ logger = logging.getLogger(__name__)
 
 # A stage that takes the whole app down must not do it, and cost money, forever.
 MAX_ATTEMPTS = 3
-STOP_TIMEOUT = 5.0  # seconds; an LLM call can last minutes and is simply repeated later
+# Seconds; an LLM call can last minutes and is simply repeated later. Together with the 3 seconds of
+# uvicorn (Dockerfile) it has to fit into stop_grace_period (compose.example.yml).
+STOP_TIMEOUT = 12.0
 PAUSE_AFTER_FAILURE = 30.0  # seconds
 FILES_IN_USE_PAUSE = 30.0  # seconds until the next try to delete them
 
@@ -70,6 +73,10 @@ class Worker:
         self._wake.set()
         if self._thread:
             self._thread.join(STOP_TIMEOUT)
+            if not self._thread.is_alive():
+                # A clean stop is not a crash; MAX_ATTEMPTS is only about those.
+                with db.connect(self._config.db_path) as conn:
+                    reset_attempts(conn)
 
     def wake(self) -> None:
         """Tell the worker that a session got a working status or was deleted."""
@@ -91,6 +98,8 @@ class Worker:
                 self.run_pending()
                 self._wake.wait(FILES_IN_USE_PAUSE if self._files_in_use else None)
                 self._wake.clear()
+            except _StoppedError:
+                return
             except Exception:  # such as a full disk; errors of a stage do not get here
                 logger.exception("the worker could not save its work")
                 self._stopping.wait(PAUSE_AFTER_FAILURE)
@@ -166,6 +175,8 @@ class Worker:
             try:
                 _check_attempts(session)
                 stage.run(state, self._tools(session))
+            except _StoppedError:
+                raise  # not a failure: the stage starts again after the restart
             except Exception as error:
                 state = load_state(session)  # without half-made changes
                 state.error = _explain(error, session, stage.name)
@@ -177,6 +188,9 @@ class Worker:
 
     def _tools(self, session: Session) -> Tools:
         def report(text: str) -> None:
+            # The speech engine crashes when the process exits while it runs.
+            if self._stopping.is_set():
+                raise _StoppedError
             self._progress = (session.id, text)
 
         with db.connect(self._config.db_path) as conn:
@@ -195,6 +209,10 @@ class Worker:
         with db.connect(self._config.db_path) as conn:
             settings = load_settings(conn, self._secret, SECTION, LlmSettings)
         return create_provider(settings)
+
+
+class _StoppedError(Exception):
+    """The app is shutting down."""
 
 
 class _InterruptedError(Exception):

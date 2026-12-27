@@ -32,11 +32,11 @@
     {% endif %}
   </fieldset>
   {% endfor %}
-  <button>Сохранить</button>
-</form>
-<form class="card" method="post" action="/admin/llm/test">
-  <p class="muted">Проверка отправит выбранному сервису один короткий запрос с сохранёнными настройками. Это может занять до минуты.</p>
-  <button class="secondary">Проверить связь</button>
+  <p class="muted">Проверка сначала сохранит настройки, а потом отправит выбранному сервису один короткий запрос. Это может занять до минуты.</p>
+  <div class="actions">
+    <button>Сохранить</button>
+    <button class="secondary" formaction="/admin/llm/test">Сохранить и проверить связь</button>
+  </div>
 </form>
 <section class="card compact">
   <h2>Кэш распознавания</h2>

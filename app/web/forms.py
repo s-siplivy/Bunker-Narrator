@@ -173,7 +173,7 @@ def find_gaps(state: SessionState) -> list[str]:
     if not state.main.characters:
         gaps.append("В основной команде должен быть хотя бы один человек.")
     gaps += [
-        f"{ZONE_LABELS[zone]}: у каждого человека должно быть имя."
+        f"{ZONE_LABELS[zone]}: у каждого человека заполните поле «Кто это»."
         for zone in TEAM_ZONES
         if not all(c.name for c in state.team(zone).characters)
     ]

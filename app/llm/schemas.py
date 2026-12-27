@@ -192,9 +192,17 @@ class StoryCharacter(BaseModel):
     traits: list[str]
 
 
+class StoryReason(BaseModel):
+    """A card that changed the chance, as the listeners heard it."""
+
+    text: str
+    effect: Literal["helps", "harms"]
+
+
 class StoryEvent(EventBrief):
     outcome: Outcome
     participants: list[str] = []  # character ids; empty means everybody
+    reasons: list[StoryReason] = []
     died: str | None = None  # character id
     reward: str | None = None
     reward_holder: str | None = None  # character id
@@ -209,7 +217,8 @@ class ChapterInput(BaseModel):
     characters: list[StoryCharacter]
     inventory: list[str] = []  # what the survivors own together; only for the final
     events: list[StoryEvent]  # only those that were played
-    bunker_lost: bool = False
+    bunker_lost: bool = False  # with everybody who is in it
+    characters_can_die: bool = True
     earlier_chapters: list[str] = []  # summaries
     write_epilogue: bool  # true for the last chapter of the game
     words_per_event: int

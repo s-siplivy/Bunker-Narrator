@@ -95,8 +95,13 @@ def assess_events(
         for event in answer.events:
             if not event.participants:
                 raise ValueError(f"event {event.event_id} has no participants")
-            _require_known("participant", event.participants, characters)
-            _require_known("source_id", (m.source_id for m in event.modifiers), sources)
+            _require_known("participant", event.participants, characters, "the id of a character")
+            _require_known(
+                "source_id",
+                (m.source_id for m in event.modifiers),
+                sources,
+                "the id of a card or of a possible reward, not of a character or an event",
+            )
 
     instructions = _prompt("assessment", admin_instructions=admin_instructions)
     return ask(provider, Request(instructions, data, AssessmentAnswer, check=check))
@@ -110,7 +115,12 @@ def assess_final(
     sources |= {card.id for card in data.inventory}
 
     def check(answer: FinalAssessmentAnswer) -> None:
-        _require_known("source_id", (m.source_id for m in answer.modifiers), sources)
+        _require_known(
+            "source_id",
+            (m.source_id for m in answer.modifiers),
+            sources,
+            "the id of a card or of an entry of inventory, not of a character or the event",
+        )
 
     instructions = _prompt("final_assessment", admin_instructions=admin_instructions)
     return ask(provider, Request(instructions, data, FinalAssessmentAnswer, check=check))
@@ -131,6 +141,8 @@ def write_chapter(
             _require_speakers(f"event {event.id}", story.lines, roles, dead)
             if event.died:  # after the check: the last words are fine
                 dead.add(event.died)
+        if data.bunker_lost:
+            dead = roles - {NARRATOR}
         _require_speakers("epilogue", answer.epilogue, roles, dead)
         if data.write_epilogue and not answer.epilogue:
             raise ValueError("epilogue must not be empty")
@@ -166,12 +178,12 @@ def _require_same_events(asked: Iterable, answered: Iterable) -> None:
 
 def _require_speakers(where: str, lines: list[StoryLine], roles: set[str], dead: set[str]) -> None:
     speakers = {line.role for line in lines}
-    _require_known("role", speakers, roles)
+    _require_known("role", speakers, roles, f'"{NARRATOR}" or the id of a character')
     if speakers & dead:
-        raise ValueError(f"{where}: {sorted(speakers & dead)} died earlier and cannot speak")
+        raise ValueError(f"{where}: {sorted(speakers & dead)} are gone by then and cannot speak")
 
 
-def _require_known(what: str, values: Iterable[str], known: set[str]) -> None:
+def _require_known(what: str, values: Iterable[str], known: set[str], allowed: str) -> None:
     unknown = sorted(set(values) - known)
     if unknown:
-        raise ValueError(f"unknown {what}: {unknown[:5]}; use only ids from the data")
+        raise ValueError(f"unknown {what}: {unknown[:5]}; it must be {allowed}")

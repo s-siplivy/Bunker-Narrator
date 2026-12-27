@@ -4,13 +4,14 @@ A private web app for the card game "Bunker". After the players choose who enter
 app reads photos of the cards, invents what happens next, rolls the dice and tells the story in
 Russian, as an MP3 with voices and sound effects.
 
-**Status: all features work.** The app has not been released on a Raspberry Pi yet, and the speed there
-has not been measured.
+**Status: built, not yet run on the Pi.** All features work on the PC, and the `linux/arm64` image was
+tested there under emulation. Not tried yet: the speed on a real Raspberry Pi, and real LLM services.
 
 ## Play
 
 1. The first start creates an admin. Under "Настройки" choose an LLM service, enter its API key and
-   test the connection. "Демо" needs no key: it ignores the photos and gives canned answers.
+   press "Сохранить и проверить связь". "Демо" needs no key: it ignores the photos and gives canned
+   answers.
 2. "Новая игра": add photos of the cards (JPEG, PNG, WebP or HEIC), choose the tone and the length,
    start.
 3. Check the recognised cards, correct them and start the story. It runs in the background; the page
@@ -24,7 +25,7 @@ has not been measured.
 - LLM service, models and keys, and the cache of recognised photos.
 - Extra instructions for events, assessment and stories. Every stage uses those that are saved when it
   starts, so they also reach a game that is already running.
-- Defaults of a new game: length and rules. Existing games keep their own values.
+- "Правила игры", the defaults of a new game: length and rules. Existing games keep their own values.
 - Users. The games of a deleted user go to the admin who deletes the account. Nobody can delete their
   own account, so an admin always remains.
 - History of all games with their size on disk.
@@ -39,23 +40,15 @@ allows non-commercial use only. The model (148 MB) is not part of the image: the
 `models/` of the data directory on the first start and checks its SHA-256 every time before it loads
 it. Without internet everything but the MP3 works, and the MP3 can be made later from the page.
 
-Making an MP3 takes up to about 850 MB of memory for the whole app; afterwards the model is unloaded. To
-measure speed and memory on the Raspberry Pi:
-
-```sh
-cd ~/bunker
-docker compose exec bunker python -m app.benchmark_speech              # --threads 2 to compare
-```
-
-"Work per audio second" below 0.5 means that a 10-minute story takes less than 5 minutes. If more
-threads help a lot, raise `THREADS` in `app/speech/silero.py`. Locally:
+Making an MP3 takes up to about 850 MB of memory for the whole app; afterwards the model is unloaded.
+To measure speed and memory, see "First run on the Raspberry Pi"; locally:
 `.venv\Scripts\python -m app.benchmark_speech`.
 
 ## Requirements
 
 - PC: Windows with PowerShell 5.1, Python 3.13 or newer, git. Docker Desktop to build images.
-- Server: Raspberry Pi 5 with a 64-bit OS, Docker with the compose plugin, 2 GB of free disk space
-  and 1 GB of free memory.
+- Server: Raspberry Pi 5 with a 64-bit OS, Docker with the compose plugin, 3 GB of free disk space
+  (the image takes 1.2 GB, twice that during an update) and 1 GB of free memory.
 
 The app is served over plain HTTP, for a home LAN or Tailscale only. Do not expose it to the internet.
 
@@ -87,14 +80,21 @@ There is no hosted CI: run `.\ci.ps1` before you push.
 
 ## Publish
 
+Once:
+
 1. Copy `.env.example` to `.env` and set `BUNKER_IMAGE`, for example `yourname/bunker-manager`.
-2. Start Docker Desktop and run `docker login` once.
-3. Commit your changes, then:
+2. Create that repository on Docker Hub. Make it private if the code should stay private: a push to
+   a name that does not exist usually creates a public one.
+3. Start Docker Desktop and run `docker login`.
+
+For every version, commit your changes, then:
 
 ```powershell
 .\publish.ps1 -Version 0.1.0 -DryRun   # checks and CI, prints the docker command
 .\publish.ps1 -Version 0.1.0           # builds linux/arm64, pushes 0.1.0 and latest
 ```
+
+Use a new number every time, so that you can go back to an old version.
 
 ## Deploy on the Raspberry Pi
 
@@ -113,15 +113,44 @@ cd ~/bunker
 nano .env              # set BUNKER_IMAGE; change BUNKER_PORT if 8080 is taken
 docker login           # only if the Docker Hub repository is private
 docker compose up -d
-docker compose ps      # wait for "healthy"
+docker compose ps      # wait for "healthy", usually less than a minute
 ```
 
 Open `http://<pi-address>:8080` and create the admin right away: until then, anybody on the network
 can do it.
 
+The app starts again by itself after a reboot, as long as Docker does (`systemctl is-enabled docker`
+says "enabled") and you did not stop it with `docker compose stop`.
+
 The app encrypts saved API keys with `BUNKER_SECRET_KEY`, or with a key that it creates in the data
 volume when the variable is empty. If that key changes, everybody has to log in again and the API
 keys have to be entered again.
+
+## First run on the Raspberry Pi
+
+1. The voice model is downloaded in the background after the first start. This shows
+   "the voice model is ready" when it is there:
+
+   ```sh
+   docker compose logs bunker | grep voice
+   ```
+
+2. Measure the voice, about a minute or two:
+
+   ```sh
+   docker compose exec bunker python -m app.benchmark_speech
+   ```
+
+   "Work per audio second" below 0.5 is fine: a 10-minute story takes less than 5 minutes. If it is
+   higher, compare with `--threads 2` and `--threads 4` at the end of the command. If that helps a
+   lot, raise `THREADS` in `app/speech/silero.py` and publish a new version.
+3. In "Настройки" choose the LLM service, enter its key and press "Сохранить и проверить
+   связь".
+4. Play a short game first: a few photos taken with the phone, length "Короткая", and under
+   "Настройки игры" 1 or 2 events per bunker. It shows whether the cards are read well, how the voices
+   sound and, on the page of the LLM service, what a game costs.
+
+If something fails, the page says what; the details are in `docker compose logs --tail 100 bunker`.
 
 ## Forgotten password
 
@@ -134,15 +163,51 @@ docker compose exec bunker python -m app.reset_password NAME
 
 Locally: `.venv\Scripts\python -m app.reset_password NAME`. The user's old logins stop working.
 
-## Update
+## Update and roll back
 
-Publish a new version from the PC, then on the Pi:
+Make a backup (see below), publish a new version from the PC, then on the Pi:
 
 ```sh
 cd ~/bunker
 docker compose pull
 docker compose up -d
+docker image prune -f  # removes the old image; every one takes 1.2 GB
 ```
 
-To pin or roll back a version, set `BUNKER_TAG` in `.env` and run the same two commands. Data stays
-in the `bunker-data` volume.
+A game that is being made goes on after the restart. Data stays in the `bunker-data` volume. If
+`compose.example.yml` has changed, copy it to the Pi again as well.
+
+To go back, set `BUNKER_TAG=0.1.0` (the version you want) in `.env` and run `docker compose up -d`. If
+the old version does not work with the newer data, restore the backup. Set `BUNKER_TAG=latest` to
+follow the updates again.
+
+## Back up and restore
+
+On the Pi. The app is stopped for a moment, so that the copy is consistent:
+
+```sh
+cd ~/bunker
+docker compose stop
+(umask 077; docker compose run --rm -T bunker tar -C /data --exclude=./models -czf - . > backup-$(date +%F).tar.gz)
+docker compose start
+```
+
+The file holds the games, the users and the API keys together with the key that decrypts them, so
+keep it private. It does not hold the voice model, which is downloaded again when needed, or `.env`.
+Copy it to the PC, outside the repository:
+
+```powershell
+scp "pi@raspberrypi:bunker/backup-*.tar.gz" $HOME\Documents
+```
+
+To restore, on the same Pi or on a new one that has `compose.yml` and `.env` (this replaces all current
+data):
+
+```sh
+cd ~/bunker
+docker compose stop
+docker compose run --rm -T bunker sh -c 'rm -rf /data/bunker.db* /data/secret.key /data/sessions && tar -C /data -xzf -' < backup-2026-12-31.tar.gz
+docker compose up -d
+```
+
+`docker compose down` keeps the data; `docker compose down -v` deletes it.

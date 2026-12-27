@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% import "_forms.html" as parts %}
-{% block title %}Сессии{% endblock %}
+{% block title %}Игры{% endblock %}
 {% block content %}
-<h1>Сессии</h1>
+<h1>Игры</h1>
 <p><a class="button" href="/sessions/new">Новая игра</a></p>
 {% if sessions %}
 <ul class="sessions">
@@ -20,6 +20,6 @@
   {% endfor %}
 </ul>
 {% else %}
-<p class="card muted">Пока нет ни одной сессии.</p>
+<p class="card muted">Пока нет ни одной игры.</p>
 {% endif %}
 {% endblock %}

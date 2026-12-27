@@ -4,7 +4,7 @@ from typing import Any
 
 from app.game.models import CheckResult, EventResult, Outcome, RewardKind
 from app.llm.schemas import NARRATOR, StoryLine
-from app.pipeline.chapters import Chapter, PlayedEvent, played_chapters
+from app.pipeline.chapters import Chapter, PlayedEvent, describe_end, played_chapters
 from app.pipeline.state import SessionState
 
 TITLES = {"main": "Основной бункер", "reserve": "Резервный бункер", "final": "Финал"}
@@ -19,13 +19,14 @@ OUTCOMES = {
 def describe_game(state: SessionState) -> list[dict[str, Any]]:
     """Return the chapters with all texts, ready for the template."""
     names = {c.id: c.name for team in (state.main, state.reserve) for c in team.characters}
-    return [_chapter(chapter, names) for chapter in played_chapters(state)]
+    can_die = state.settings.characters_can_die
+    return [_chapter(chapter, names, can_die) for chapter in played_chapters(state)]
 
 
-def _chapter(chapter: Chapter, names: dict[str, str]) -> dict[str, Any]:
+def _chapter(chapter: Chapter, names: dict[str, str], can_die: bool) -> dict[str, Any]:
     ending = ""
     if chapter.key != "final":
-        ending = "Бункер погиб." if chapter.lost else "Бункер выстоял."
+        ending = describe_end(chapter, "Бункер", can_die)
     return {
         "title": TITLES[chapter.key],
         # The shelter of the main bunker is on a card, that of the reserve one was invented.

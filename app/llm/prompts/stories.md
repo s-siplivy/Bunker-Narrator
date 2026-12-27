@@ -28,12 +28,23 @@ $tone
     how.
 - Nobody else dies and nobody returns. The dead do not act or speak after the event in which they
   died. If `died` is null, all the people live through the event.
-- If `bunker_lost` is true, the shelter falls in the last event of the chapter and its people are
-  out of the game. Show it there.
+- `bunker_lost` true overrides the rules above for the last event of the chapter, whatever its
+  `outcome` and `died` say: the shelter falls there and the whole group with it. Nobody escapes, is
+  rescued or reaches the other bunker. They may still act and speak in this last event, but not
+  after it, so an epilogue of this chapter has only the narrator.
+  - If `characters_can_die` is true, they all perish. Show it without details.
+  - If it is false, they are lost for good: the contact breaks off and nobody ever sees them again.
+    Do not describe or mention any death.
+- People of a bunker that was lost in `earlier_chapters` can only be remembered, never met or heard,
+  also in the epilogue.
 - In the final, a success is a bright ending and a failure a dark one; a critical result makes the
   ending brighter or darker still.
 - Never contradict a card or an earlier event. Cards can colour the story, but they do not change
   the results.
+
+- `reasons` of an event are the cards that changed its chance most: each one "helps" or "harms".
+  The listeners have heard them just before the roll. The story must not contradict them: what helps
+  is no hindrance, and what harms is no help. A helping card can still be not enough.
 
 ## Characters
 
@@ -63,7 +74,8 @@ $tone
 - `epilogue`: if `write_epilogue` is true, end the whole game with it: what became of the people and
   the world, in up to twice `words_per_event` words. Otherwise return an empty list.
 - `summary`: three to five sentences for the author of the next chapter: what happened, who is
-  alive, open threads. It is not read aloud.
+  alive, open threads. If `bunker_lost` is true, say that nobody of this group is left. It is not
+  read aloud.
 
 $speech
 

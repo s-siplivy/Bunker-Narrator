@@ -1,5 +1,6 @@
 """Web application entry point: uvicorn --factory app.main:create_app."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from threading import Thread
@@ -37,6 +38,10 @@ def create_app() -> FastAPI:
 
     A factory, so that importing this module never touches the data directory.
     """
+    # uvicorn sets up only its own log; without this the voice download starts and ends unseen.
+    logging.basicConfig(format="%(levelname)s:     %(message)s")
+    logging.getLogger("app").setLevel(logging.INFO)
+
     config = load_config()
     init_db(config.db_path)
 

@@ -9,8 +9,13 @@ from collections.abc import Iterator
 from app.game.models import CheckResult, EventResult, Outcome, RewardKind
 from app.game.settings import GameSettings
 from app.llm.schemas import NARRATOR, StoryLine
-from app.pipeline.chapters import Chapter, PlayedEvent, played_chapters
-from app.pipeline.lengths import LENGTHS
+from app.pipeline.chapters import (
+    Chapter,
+    PlayedEvent,
+    describe_end,
+    played_chapters,
+    spoken_reasons,
+)
 from app.pipeline.state import SessionState
 from app.speech.effects import Effect
 from app.speech.numbers import PERCENT, cardinal, counted, ordinal, plural
@@ -49,7 +54,7 @@ def build_track(state: SessionState) -> list[Item]:
                 f" {played.event.title}."
             )
             items += _event(state, played, names)
-        items += _ending(chapter)
+        items += _ending(chapter, state.settings.characters_can_die)
     if not any(chapter.key == "final" for chapter in chapters):
         items += [*_system("Игра проиграна.")]
     for chapter in chapters:
@@ -63,7 +68,7 @@ def _event(state: SessionState, played: PlayedEvent, names: dict[str, str]) -> I
     result = played.result
     meaning, effect = OUTCOMES[result.outcome]
     yield from _narrator(played.event.description)
-    yield from _system(_chance(result, state.settings, LENGTHS[state.length].reasons))
+    yield from _system(_chance(result, state.settings, state.length))
     yield Effect.DICE
     yield NORMAL
     yield from _system(
@@ -92,10 +97,10 @@ def _range(low: int, high: int) -> str:
     return f"От {cardinal(low, genitive=True)} до {cardinal(high, genitive=True)}"
 
 
-def _chance(result: CheckResult, settings: GameSettings, reason_count: int) -> str:
+def _chance(result: CheckResult, settings: GameSettings, length: str) -> str:
     """Tell the chance, the cards that changed it most, and what has to be rolled."""
     sentences = [f"Шанс успеха: {counted(result.chance, PERCENT)}."]
-    for modifier in sorted(result.modifiers, key=lambda m: -abs(m.value))[:reason_count]:
+    for modifier in spoken_reasons(result, length):
         reason = modifier.reason.strip().rstrip(".,:;!")
         reason = reason[:1].upper() + reason[1:]
         sentences.append(f"{reason}: {_signed(modifier.value)}.")
@@ -149,14 +154,10 @@ def _lives(left: int) -> str:
     return f"Бункер теряет жизнь. {verb} {counted(left, ('жизнь', 'жизни', 'жизней'), 'f')}."
 
 
-def _ending(chapter: Chapter) -> list[Item]:
+def _ending(chapter: Chapter, characters_can_die: bool) -> list[Item]:
     if chapter.key not in BUNKERS:
         return []
-    text = f"{BUNKERS[chapter.key]} {'погиб' if chapter.lost else 'выстоял'}."
-    last = chapter.events[-1].result
-    if chapter.lost and isinstance(last, EventResult) and last.lives_left:
-        text = f"Живых не осталось. {text}"
-    return [NORMAL, *_system(text)]
+    return [NORMAL, *_system(describe_end(chapter, BUNKERS[chapter.key], characters_can_die))]
 
 
 def _story(state: SessionState, lines: list[StoryLine]) -> Iterator[Item]:

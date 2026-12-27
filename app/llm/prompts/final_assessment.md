@@ -12,6 +12,7 @@ Every card has a `kind`: "personal" belongs to its owner, "item" is a thing that
 
 - `source_id`: the id of a card of a character or of an entry of `inventory`. Use ids from the data
   exactly as they are, each at most once.
+  Never the id of a character or of the event.
 - Include only cards that clearly matter for the final event, usually two to six. Do not list cards
   without effect. An empty list is allowed.
 - `value`: a whole number of percentage points from minus `modifier_limit` to `modifier_limit`, not

@@ -35,9 +35,10 @@ from app.llm.schemas import (
     RewardedEvent,
     StoryCharacter,
     StoryEvent,
+    StoryReason,
     TeamMember,
 )
-from app.pipeline.chapters import Chapter, PlayedEvent, played_chapters
+from app.pipeline.chapters import Chapter, PlayedEvent, played_chapters, spoken_reasons
 from app.pipeline.lengths import LENGTHS, MIN_EVENT_WORDS
 from app.pipeline.settings import Instructions
 from app.pipeline.state import SessionState
@@ -241,8 +242,9 @@ def _story_stage(key: str, label: str, applies: Callable[[SessionState], bool]) 
             shelter=chapter.shelter,
             characters=[_story_character(state, c) for c in chapter.characters],
             inventory=[item.text for item in chapter.inventory],
-            events=[_story_event(e) for e in chapter.events],
+            events=[_story_event(e, state.length) for e in chapter.events],
             bunker_lost=chapter.lost,
+            characters_can_die=state.settings.characters_can_die,
             earlier_chapters=earlier,
             write_epilogue=chapter is chapters[-1],
             words_per_event=_words_per_event(state, chapters),
@@ -265,9 +267,16 @@ def _story_character(state: SessionState, character: Character) -> StoryCharacte
     )
 
 
-def _story_event(played: PlayedEvent) -> StoryEvent:
+def _story_event(played: PlayedEvent, length: str) -> StoryEvent:
     result = played.result
-    story = StoryEvent(**dict(_brief(played.event)), outcome=result.outcome.value)
+    story = StoryEvent(
+        **dict(_brief(played.event)),
+        outcome=result.outcome.value,
+        reasons=[
+            StoryReason(text=m.reason, effect="helps" if m.value > 0 else "harms")
+            for m in spoken_reasons(result, length)
+        ],
+    )
     if isinstance(result, EventResult):
         story.participants = result.participants
         story.died = result.died

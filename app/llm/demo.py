@@ -438,7 +438,7 @@ FILLERS = (
     " прислушивались к каждому звуку из темноты.",
     "Прошёл час, за ним второй. Чай в кружках давно остыл, а спор всё не кончался, и у каждого был"
     " свой единственно верный план.",
-    "Потом все вспоминали эту ночь по-разному. Но в одном рассказы сходились: никто не остался в"
+    "Говорили мало и только о деле: кому держать фонарь, кому стоять у двери. Никто не остался в"
     " стороне, и никто не спал до самого утра.",
     "Наверху по-прежнему шёл серый снег. Он засыпал дороги, крыши и следы, будто мир хотел поскорее"
     " забыть всех, кто остался под землёй.",
@@ -463,7 +463,8 @@ def _chapter(data: ChapterInput) -> ChapterAnswer:
         if event.died:
             living.pop(event.died, None)
         if data.bunker_lost and event is data.events[-1]:
-            lines.append(_narrate("Свет погас в последний раз. Этот бункер больше не ответит."))
+            end = "Никто не спасся." if data.characters_can_die else "Связь с группой оборвалась."
+            lines.append(_narrate(f"Свет погас в последний раз. {end}"))
         events.append(EventStory(event_id=event.id, lines=lines))
     return ChapterAnswer(
         events=events,
@@ -487,7 +488,9 @@ def _event_lines(
         quote = FEMALE_QUOTES.get(quote, quote)
     lines = [_narrate(_inflect(story, actor)), StoryLine(text=quote, role=actor.id)]
     if event.died in people:
-        lines.append(_narrate(_inflect("{Name} погиб{la}, спасая остальных.", people[event.died])))
+        lines.append(
+            _narrate(_inflect("{Name} погиб{la}, пытаясь спасти остальных.", people[event.died]))
+        )
     if event.reward:
         lines.append(_narrate(f"И теперь у них есть кое-что новое: {event.reward}."))
     return lines
@@ -512,7 +515,9 @@ def _epilogue(data: ChapterInput) -> list[StoryLine]:
 
 def _summary(data: ChapterInput) -> str:
     place = {"main": "Основной бункер", "reserve": "Резервный бункер", "final": "Финал"}
-    fate = "Бункер погиб." if data.bunker_lost else "Группа держится."
+    fate = (
+        "Бункер потерян, из группы никого не осталось." if data.bunker_lost else "Группа держится."
+    )
     return f"{place[data.chapter]}: пройдено событий {len(data.events)}. {fate}"
 
 

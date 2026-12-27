@@ -21,7 +21,7 @@ def test_first_start_leads_to_empty_session_list(client: TestClient) -> None:
     page = client.post("/setup", data=SETUP)
 
     assert page.url.path == "/"
-    assert "Пока нет ни одной сессии" in page.text
+    assert "Пока нет ни одной игры" in page.text
 
 
 def test_setup_is_closed_once_a_user_exists(client: TestClient) -> None:

@@ -104,8 +104,8 @@
 {% set prefix = zone ~ "." ~ index %}
 <fieldset class="person" data-removable>
   <div class="person-head">
-    <label>Имя
-      <input name="{{ prefix }}.name" value="{{ character.name if character }}" maxlength="{{ limits.MAX_NAME }}" autocomplete="off">
+    <label>Кто это
+      <input name="{{ prefix }}.name" value="{{ character.name if character }}" maxlength="{{ limits.MAX_NAME }}" placeholder="например, хирург" autocomplete="off">
     </label>
     <button type="button" class="remove" data-remove aria-label="Убрать человека">×</button>
     <label>Пол

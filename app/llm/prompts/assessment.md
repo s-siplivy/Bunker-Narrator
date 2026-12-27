@@ -19,6 +19,7 @@ a thing that the bunker keeps, "skill" is a possible reward that some person wil
 
 - `source_id`: the id of a card of any character of this bunker, not only of a participant, or the
   id of a possible reward. Use ids from the data exactly as they are.
+  Never the id of a character or of an event.
 - Use a source at most once per event.
 - Include only cards that clearly matter for this event, usually one to five. An event may have
   none. Do not list cards without effect.

@@ -2,7 +2,7 @@
 {% import "_forms.html" as parts %}
 {% block content %}
 <nav class="tabs" aria-label="Настройки">
-  {% for path, label in (("llm", "LLM"), ("instructions", "Инструкции"), ("new-game", "Новая игра"), ("users", "Пользователи"), ("sessions", "История")) %}
+  {% for path, label in (("llm", "LLM"), ("instructions", "Инструкции"), ("new-game", "Правила игры"), ("users", "Пользователи"), ("sessions", "История")) %}
   <a href="/admin/{{ path }}" {% if request.url.path.startswith("/admin/" ~ path) %}aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
 </nav>

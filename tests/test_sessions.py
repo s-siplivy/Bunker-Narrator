@@ -1,9 +1,11 @@
 """A game in the browser: photos, review, generation, errors, restarts and access rights."""
 
 import json
+from contextlib import contextmanager
 from io import BytesIO
 from random import Random
 from threading import Event
+from time import sleep
 
 import pytest
 import soundfile
@@ -21,6 +23,7 @@ from app.pipeline.state import SessionState
 from app.pipeline.worker import Worker
 from app.speech.errors import SpeechError
 from app.web.sessions import _add_photos
+from tests.conftest import hum
 from tests.games import PASSWORD, files, review_form, send, start, stored, work
 
 
@@ -88,7 +91,32 @@ def test_lost_game_has_an_epilogue_and_no_final(client: TestClient) -> None:
     status, state = stored()
     assert status == Status.DONE and state.simulation.main.lost and state.final is None
     assert list(state.chapters) == ["main"] and state.chapters["main"].epilogue
-    assert "Бункер погиб" in client.get("/sessions/1").text
+    assert "Бункер погиб вместе со всеми" in client.get("/sessions/1").text
+    assert {line.role for line in state.chapters["main"].epilogue} == {"narrator"}
+
+
+def test_writer_gets_the_reasons_that_are_heard(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = []
+
+    def complete(self: DemoProvider, request) -> str:
+        if isinstance(request.data, ChapterInput):
+            sent.append(request.data)
+        return original(self, request)
+
+    original = DemoProvider.complete
+    monkeypatch.setattr(DemoProvider, "complete", complete)
+    options = {"length": "brief", "setting.characters_can_die": "no"}
+    send(client, review_form(start(client, options)), "confirm")
+    work(client)
+
+    result = stored()[1].simulation.main.events[0]
+    strongest = max(result.modifiers, key=lambda m: abs(m.value))
+    [reason] = sent[0].events[0].reasons  # a brief story tells one
+    assert reason.text == strongest.reason
+    assert reason.effect == ("helps" if strongest.value > 0 else "harms")
+    assert not sent[0].characters_can_die
 
 
 def test_unknown_gender_follows_the_voice(
@@ -275,6 +303,35 @@ def test_restart_goes_on_where_the_app_stopped(
         assert finished.wait(10)
         assert restarted.get("/sessions/2").status_code == 404
     assert stored()[1].simulation == before.simulation
+
+
+def test_stop_does_not_wait_for_the_whole_track(
+    client: TestClient, data_dir, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send(client, review_form(start(client)), "confirm")
+    speaking = Event()
+
+    @contextmanager
+    def open_slow_voice(directory):
+        def say(text, voice):
+            speaking.set()
+            sleep(0.2)
+            return hum(text, voice)
+
+        yield say
+
+    monkeypatch.setattr("app.pipeline.generation.open_silero", open_slow_voice)
+    worker = client.app.state.worker
+    worker.start()
+    assert speaking.wait(20)
+    worker.stop()
+
+    assert not worker._thread.is_alive()
+    status, state = stored()
+    assert status == Status.GENERATING and not state.error and not state.audio_file
+    with db.connect(load_config().db_path) as conn:
+        assert conn.execute("SELECT attempts FROM sessions").fetchone()[0] == 0
+    assert not list((data_dir / "sessions" / "1").glob("*.part"))
 
 
 def test_stage_that_keeps_killing_the_app_is_given_up(client: TestClient) -> None:
@@ -491,7 +548,7 @@ def test_bad_new_session(
 
     assert page.status_code == 400
     assert message in page.text and "Не потеряй" in page.text
-    assert "Пока нет ни одной сессии" in client.get("/").text
+    assert "Пока нет ни одной игры" in client.get("/").text
     work(client)
     assert not list((data_dir / "sessions").glob("*"))
 

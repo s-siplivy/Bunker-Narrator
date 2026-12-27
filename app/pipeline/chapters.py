@@ -1,12 +1,21 @@
 """The played game as chapters: every event with its result and, once written, its story.
 
-Used for writing the stories and for showing the game; the audio track needs the same.
+Used for writing the stories, for the audio track and for showing the game.
 """
 
 from dataclasses import dataclass, field
 
-from app.game.models import BunkerResult, Character, CheckResult, Event, Trait
+from app.game.models import (
+    BunkerResult,
+    Character,
+    CheckResult,
+    Event,
+    EventResult,
+    Modifier,
+    Trait,
+)
 from app.llm.schemas import StoryLine
+from app.pipeline.lengths import LENGTHS
 from app.pipeline.state import SessionState
 
 
@@ -65,6 +74,23 @@ def played_chapters(state: SessionState) -> list[Chapter]:
             )
         )
     return chapters
+
+
+def describe_end(chapter: Chapter, name: str, characters_can_die: bool) -> str:
+    """Say in Russian how a bunker ended. A lost one takes everybody with it."""
+    if not chapter.lost:
+        return f"{name} выстоял."
+    if not characters_can_die:
+        return f"{name} потерян, а с ним и вся группа."
+    last = chapter.events[-1].result
+    if isinstance(last, EventResult) and last.lives_left:
+        return f"Живых не осталось. {name} погиб."
+    return f"{name} погиб вместе со всеми, кто в нём был."
+
+
+def spoken_reasons(result: CheckResult, length: str) -> list[Modifier]:
+    """Return the cards that the listeners hear about: those with the biggest effect."""
+    return sorted(result.modifiers, key=lambda m: -abs(m.value))[: LENGTHS[length].reasons]
 
 
 def _bunker(
