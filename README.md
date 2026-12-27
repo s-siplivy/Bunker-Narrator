@@ -5,7 +5,7 @@ app will read photos of the cards, invent what happens next, roll the dice and t
 MP3 in Russian.
 
 **Status: early.** The first start creates an admin, then there is a login and an empty session list.
-The game itself is not there yet.
+The game rules exist in code, but there is no way to play yet.
 
 ## Requirements
 
