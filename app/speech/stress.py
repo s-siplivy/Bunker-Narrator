@@ -12,14 +12,15 @@ VOWELS = "аеёиоуыэюя"
 
 _WORDS = (
     # The engine reads "ё" into these. Texts are written with "ё", so without it they mean "е".
-    "вс+е вс+ем л+ень"
+    "вс+е вс+ем л+ень л+ени сестр+ы семен+а семен+ам м+аркер м+аркера"
+    " узн+ает узн+аешь узн+аете призн+ает осозн+ает"
     # Homographs whose other reading hardly occurs in a story
     " глаз+а парус+а пот+ом слеп+ит с+орок сорок+а уж+е"
     # Simply wrong
     " доз+иметра доз+иметре доз+иметром доз+иметру жел+удкам крас+ивее легк+и некрол+ог"
     " пров+одкам профессор+ов учител+ях взят+а обнят+а оборвал+а отнят+а поднят+а"
     " заперл+ись заперс+я облегч+ит остан+овится отключен+а отключен+о подключен+а подключен+ы"
-    " просверл+ит сверл+ит сверл+ят"
+    " просверл+ит сверл+ит сверл+ят скл+ады скл+адов скл+адам скл+адами скл+адах"
 ).split()
 _ADJECTIVES = {
     "основн+": "ой ая ую ое ого ому ом ым ые ых ыми",
@@ -31,10 +32,23 @@ _OPENING_WORDS = (
     "берег+а в+олны голос+а г+оры замк+и зеркал+а катер+а к+ости н+оги +окна р+еки р+уки ст+ены"
 ).split()
 # ... unless the sentence goes on like "Берега не видно", which is about one.
-_NEGATION = re.compile(r"[^.!?…]*\b(?:нет|не [а-яё+]+(?:но|ло|ть|ти|[еи]т|ось))\b")
+_NEGATION = re.compile(r"[^.!?…,;:–]*\b(?:нет|не [а-яё+]+(?:но|ло|ть|ти|[еи]т|ось))\b")
 _ONE_EYE = re.compile(r"\b(?:одного|без|правого|левого) $")
 # "Still" and "all the same", written without "ё".
-_YO = re.compile(r"все(?=(?:-таки| равно| же)\b)")
+_YO = re.compile(r"все(?=(?:-таки| равн\+?о| же)\b)")
+
+# Words that only their neighbours give away. The admin's list still wins over these marks.
+_PHRASES = [
+    (re.compile(pattern), marked)
+    for pattern, marked in (
+        (r"(?<=\bвс[её] )равно\b", "равн+о"),
+        (r"\b((?:два|оба|три|четыре|полтора) (?:шаг|ряд))а\b", r"\1+а"),
+        (r"(?<=\bв )среду\b(?! обитания)", "ср+еду"),  # Wednesday
+        (r"(?<=\bк )среде\b", "ср+еде"),
+        (r"(?<=\bс )боку(?= на бок\b)", "б+оку"),
+        (r"\b(ещё |стал[аои]? (?=уже(?:[.,!?…]|$)))уже\b", r"\1+уже"),  # narrower
+    )
+]
 
 _WORD = re.compile("[а-яё+]+(?:-[а-яё+]+)*")
 _MARKED_PART = re.compile(rf"[а-яё]*(?:\+[{VOWELS}][а-яё]*)?")
@@ -66,6 +80,8 @@ def mark(text: str, own: Mapping[str, str]) -> str:
         # With a hyphen, because the engine stresses "ё" in "трёхлетний" and nothing else.
         return _NUMERAL.sub(r"\1-", word).replace("ёх-дневн", "ёх-дн+евн")
 
+    for pattern, marked in _PHRASES:
+        text = pattern.sub(marked, text)
     return _WORD.sub(look_up, text)
 
 
