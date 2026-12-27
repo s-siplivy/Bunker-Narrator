@@ -22,7 +22,7 @@ TONES: dict[str, Tone] = {
     ),
     "humorous": Tone(
         "Юмористический",
-        "Light, warm comedy. Funny situations, quick dialogue and irony; absurd turns are welcome.",
+        "Light, warm comedy. Funny situations and irony; absurd turns are welcome.",
     ),
     "black_humour": Tone(
         "Чёрный юмор",
@@ -41,7 +41,7 @@ TONES: dict[str, Tone] = {
     ),
     "radio_report": Tone(
         "Радиорепортаж",
-        "Radio report. The narrator is a reporter on air: present tense, short energetic"
-        " sentences, live comments; characters speak as if interviewed.",
+        "Radio report. The narrator is a reporter on the spot: present tense, short energetic"
+        " sentences. A character who speaks is a voice caught by the microphone.",
     ),
 }

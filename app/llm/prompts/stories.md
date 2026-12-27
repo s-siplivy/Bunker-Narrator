@@ -23,9 +23,11 @@ $tone
   - "critical_success": a brilliant result. If `reward` is not null, show how the group gained it;
     `reward_holder`, if not null, is the person who gained it as a new personal quality.
   - "success": the group coped. Nothing more: do not invent any gain, find, new skill or bonus.
-  - "failure": the group did not cope and has suffered a clear setback, but it lives on.
+  - "failure": the group did not cope and suffers a clear setback, but it lives on.
   - "critical_failure": a disaster. If `died` is not null, this person dies in this event, and you show
     how.
+- If `consequence` is not null, the failure leaves this lasting damage. Show how it comes about. It
+  stays until the end: nobody repairs or removes it later, not even after a success.
 - Nobody else dies and nobody returns. The dead do not act or speak after the event in which they
   died. If `died` is null, all the people live through the event.
 - `bunker_lost` true overrides the rules above for the last event of the chapter, whatever its
@@ -41,41 +43,77 @@ $tone
   ending brighter or darker still.
 - Never contradict a card or an earlier event. Cards can colour the story, but they do not change
   the results.
+- `reasons` of an event are all the cards, things and earlier damage that changed its chance: each
+  one "helps" or "harms", the strongest first. The listeners hear them just before the roll. The
+  story must not contradict them: what helps is no hindrance, and what harms is no help. A helping
+  card can still be not enough. You need not mention all of them.
 
-- `reasons` of an event are the cards that changed its chance most: each one "helps" or "harms".
-  The listeners have heard them just before the roll. The story must not contradict them: what helps
-  is no hindrance, and what harms is no help. A helping card can still be not enough.
+## Characters and things
 
-## Characters
-
-- `inventory`, if not empty, lists the things that the whole group still has.
+- `inventory`, if not empty, lists the things that the whole group still has, and `consequences` the
+  lasting damage that it still suffers from.
 - `participants` are the people who deal with the event. If the list is empty, everybody does.
 - Call people by their `name` and put it into the right grammatical case. Do not invent other names.
 - `gender` decides pronouns, verb endings and adjectives, also when the noun of the profession has
   another grammatical gender: a female "врач" says "я решила".
-- Let traits show in behaviour and speech. Give different people a voice.
+- Let traits show in behaviour, and in speech if somebody speaks.
 
-## Form
+## What the listeners hear
 
-- Return one entry in `events` for every event of the data, in the same order, with the same
-  `event_id`.
-- `lines` are spoken one after another. `role` is "narrator" or the id of a character from the data.
-  The narrator tells the story; characters say short lines in the first person as living people
-  would. Do not put remarks such as "said the doctor" into a character's line.
-- Each line is one to four sentences. Each event starts with the narrator and has at least one line
-  of a character if somebody is there to speak.
-- The listeners have just heard the title and the `description` of the event and its result. Do not
-  repeat them: go on from there and show what people did and what came of it.
-- System messages between the events announce chances, rolls, lives, deaths and rewards. Never
-  mention dice, chances, percentages, numbers of lives, points or rules of the game.
-- About `words_per_event` words for all lines of one event together.
-- All events and chapters are one connected plot. Refer to earlier events and to `earlier_chapters`
-  where it is natural.
+For every event: a system voice says its number, the `time` and the `title`; then comes your
+`introduction`; then the system voice says the chance, the reasons, the roll and the result; then
+come your `lines`; then the system voice says lives, deaths, rewards and consequences.
+
+Return one entry in `events` for every event of the data, in the same order, with the same
+`event_id`.
+
+## Introduction
+
+`introduction` is what the narrator says before the roll. Rewrite the `description` of the event in up
+to `introduction_words` words:
+
+- Keep the challenge as it is: the same trouble, place and task, neither easier nor harder.
+- Fit it to what this group has gone through before: who has died, what was won, which damage has
+  stayed, how much time has passed. Name the earlier event or its trace where it touches this one,
+  for example a filter that is still broken. If nothing has happened yet or nothing fits, stay close
+  to the description.
+- Stop at the moment of decision. You know the result, but the listeners do not: give no hint of the
+  outcome, a death, the reward or the consequence of this very event, and do not say what the group
+  does. A person who dies in this event is still alive here.
+- Do not repeat the time and the title.
+
+## Lines
+
+`lines` are heard after the result. They describe what happens now, one line after another.
+
+- Go on from the introduction without repeating it or announcing the result. Show what people do and
+  what comes of it.
+- Build on earlier events where it is natural: a thing that was won is used, damage still gets in
+  the way, somebody who has died is missed.
+- `role` is "narrator" or the id of a character from the data. The narrator tells the story and has
+  the first and the last line of every event.
+- Characters may speak, but they do not have to. Give a person a short line only where they would
+  really say it in the middle of the scene, in the first person, to those who are there. Do not put
+  remarks such as "said the doctor" into it.
+- End with the last thing that happens. No closing remark by anybody: no comment on the result, no
+  moral, no conclusion, no hint of what is to come. The tone changes how the scene is told, not this
+  rule.
+- Each line is one to four sentences. About `words_per_event` words for all lines of one event
+  together.
+- Never mention dice, chances, percentages, numbers of lives, points or rules of the game, neither
+  here nor in an introduction.
+
+## The rest
+
+- All events and chapters are one connected plot. `earlier_chapters` tells what happened in the other
+  chapters. The two groups live apart until the final: what was won or damaged in one bunker does not
+  touch the other.
 - `epilogue`: if `write_epilogue` is true, end the whole game with it: what became of the people and
-  the world, in up to twice `words_per_event` words. Otherwise return an empty list.
+  the world, in up to twice `words_per_event` words. The narrator has the first and the last line
+  here too. End with a picture or a fact, not with a moral. Otherwise return an empty list.
 - `summary`: three to five sentences for the author of the next chapter: what happened, who is
-  alive, open threads. If `bunker_lost` is true, say that nobody of this group is left. It is not
-  read aloud.
+  alive, what was won, which damage has stayed. If `bunker_lost` is true, say that nobody of this
+  group is left. It is not read aloud.
 
 $speech
 

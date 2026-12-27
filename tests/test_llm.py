@@ -18,9 +18,10 @@ from app.llm.schemas import (
     Card,
     ChapterInput,
     EventsInput,
+    EventStory,
     PingAnswer,
     PingInput,
-    RewardedEvent,
+    RatedEvent,
     StoryCharacter,
     StoryEvent,
     TeamInput,
@@ -51,7 +52,13 @@ class FakeProvider:
 
 def event(title: str = "Пожар") -> dict[str, Any]:
     """One event as the LLM returns it."""
-    return {"title": title, "description": "Горит.", "reward": {"text": "насос", "kind": "item"}}
+    return {
+        "time": {"amount": 1, "unit": "day"},
+        "title": title,
+        "description": "Горит.",
+        "reward": {"text": "насос", "kind": "item"},
+        "consequence": "гарь",
+    }
 
 
 def events_answer(main: int, reserve: int = 0) -> dict[str, Any]:
@@ -60,7 +67,11 @@ def events_answer(main: int, reserve: int = 0) -> dict[str, Any]:
         "main_events": [event()] * main,
         "reserve_shelter": "Подвал." if reserve else "",
         "reserve_events": [event()] * reserve,
-        "final_event": {"title": "Выход", "description": "Пора."},
+        "final_event": {
+            "time": {"amount": 1, "unit": "year"},
+            "title": "Выход",
+            "description": "Пора.",
+        },
     }
 
 
@@ -115,7 +126,7 @@ def test_assessment_with_unknown_ids_is_rejected() -> None:
             )
         ],
         events=[
-            RewardedEvent(
+            RatedEvent(
                 id="e1",
                 title="Пожар",
                 description="Горит",
@@ -123,6 +134,7 @@ def test_assessment_with_unknown_ids_is_rejected() -> None:
             )
         ],
         modifier_limit=15,
+        ignored_effect=3,
     )
 
     def answer(person: str, source: str) -> dict[str, Any]:
@@ -137,7 +149,7 @@ def test_assessment_with_unknown_ids_is_rejected() -> None:
     provider = FakeProvider(*[answer("c1", "c1")] * 2)
     with pytest.raises(errors.InvalidAnswerError):
         stages.assess_events(provider, data)
-    assert "a card or of a possible reward" in provider.requests[1].instructions
+    assert "a card, a reward or a consequence" in provider.requests[1].instructions
 
 
 def test_story_lines_need_a_known_role_and_the_requested_epilogue() -> None:
@@ -149,20 +161,36 @@ def test_story_lines_need_a_known_role_and_the_requested_epilogue() -> None:
         events=[StoryEvent(id="e1", title="Пожар", description="Горит", outcome="success")],
         write_epilogue=True,
         words_per_event=60,
+        introduction_words=30,
     )
 
-    def answer(role: str, epilogue: bool = True) -> dict[str, Any]:
-        line = {"text": "Готово.", "role": role}
+    def answer(role: str, last: str = "narrator", epilogue: bool = True) -> dict[str, Any]:
+        lines = [{"text": "Готово.", "role": role}, {"text": "Дым рассеялся.", "role": last}]
         return {
-            "events": [{"event_id": "e1", "lines": [line]}],
-            "epilogue": [line] if epilogue else [],
+            "events": [{"event_id": "e1", "introduction": "Горит.", "lines": lines}],
+            "epilogue": lines if epilogue else [],
             "summary": "Потушили.",
         }
 
     provider = FakeProvider(answer("c7"), answer("c1"))
     assert stages.write_chapter(provider, data, "serious").epilogue
+    story = stages.write_chapter(FakeProvider(answer("narrator", last="c1")), data, "serious")
+    assert [[line.role for line in lines] for lines in (story.events[0].lines, story.epilogue)] == [
+        ["narrator"],
+        ["narrator"],
+    ]
+    provider = FakeProvider(answer("c1", last="c1"), answer("narrator"))
+    stages.write_chapter(provider, data, "serious")
+    assert 'no line of the "narrator" in: event e1, epilogue' in provider.requests[1].instructions
+    bad = answer("narrator", epilogue=False)
     with pytest.raises(errors.InvalidAnswerError):
-        stages.write_chapter(FakeProvider(*[answer("narrator", False)] * 2), data, "serious")
+        stages.write_chapter(FakeProvider(bad, bad), data, "serious")
+
+
+def test_introduction_is_required_but_older_stories_can_be_read() -> None:
+    story = {"event_id": "e1", "lines": []}
+    assert EventStory.model_validate(story).introduction == ""
+    assert "introduction" in EventStory.model_json_schema()["required"]
 
 
 def test_the_dead_may_speak_last_words_but_not_later() -> None:
@@ -180,15 +208,20 @@ def test_the_dead_may_speak_last_words_but_not_later() -> None:
         ],
         write_epilogue=True,
         words_per_event=60,
+        introduction_words=30,
     )
+
+    def lines(role: str) -> list[dict[str, str]]:
+        return [{"text": "Да.", "role": role}, {"text": "Тихо.", "role": "narrator"}]
 
     def answer(second: str, epilogue: str) -> dict[str, Any]:
         roles = {"e1": "c1", "e2": second}
         return {
             "events": [
-                {"event_id": i, "lines": [{"text": "Да.", "role": r}]} for i, r in roles.items()
+                {"event_id": i, "introduction": "Горит.", "lines": lines(r)}
+                for i, r in roles.items()
             ],
-            "epilogue": [{"text": "Конец.", "role": epilogue}],
+            "epilogue": lines(epilogue),
             "summary": "Горело.",
         }
 
@@ -198,9 +231,9 @@ def test_the_dead_may_speak_last_words_but_not_later() -> None:
         assert f"{where}: ['c1'] are gone by then" in provider.requests[1].instructions
 
     lost = data.model_copy(update={"events": data.events[:1], "bunker_lost": True})
-    last = {"event_id": "e1", "lines": [{"text": "Прощайте.", "role": "c2"}]}
+    last = {"event_id": "e1", "introduction": "Горит.", "lines": lines("c2")}
     bad, good = (
-        {"events": [last], "epilogue": [{"text": "Тихо.", "role": role}], "summary": "Конец."}
+        {"events": [last], "epilogue": lines(role), "summary": "Конец."}
         for role in ("c2", "narrator")
     )
     provider = FakeProvider(bad, good)

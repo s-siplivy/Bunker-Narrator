@@ -5,9 +5,9 @@ fields have no defaults and no constraints, because the providers require or ign
 Docstrings of answer models are sent to the LLM as descriptions.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator
 
 NARRATOR = "narrator"
 
@@ -15,6 +15,7 @@ Bunker = Literal["main", "reserve"]
 Gender = Literal["male", "female", "unknown"]
 TraitKind = Literal["personal", "item"]
 RewardKind = Literal["item", "skill"]
+TimeUnit = Literal["day", "week", "month", "year"]
 Outcome = Literal["critical_success", "success", "failure", "critical_failure"]
 
 
@@ -98,13 +99,23 @@ class RewardAnswer(Answer):
     kind: RewardKind
 
 
+class TimeAnswer(Answer):
+    """Counted from 1: amount 3 and unit "month" mean the third month in the bunker."""
+
+    amount: int
+    unit: TimeUnit
+
+
 class EventAnswer(Answer):
+    time: TimeAnswer
     title: Text
     description: Text
     reward: RewardAnswer
+    consequence: Text
 
 
 class FinalEventAnswer(Answer):
+    time: TimeAnswer
     title: Text
     description: Text
 
@@ -122,10 +133,11 @@ class EventsAnswer(Answer):
 
 
 class Card(BaseModel):
-    """A trait, an item or a possible reward: anything that a modifier can refer to."""
+    """Anything that a modifier can refer to: a trait, an item, a reward or a consequence."""
 
     id: str
-    kind: Literal["personal", "item", "skill"]  # "skill" only for a reward
+    # "skill" is only for a reward, "damage" only for a consequence.
+    kind: Literal["personal", "item", "skill", "damage"]
     text: str
 
 
@@ -137,12 +149,16 @@ class TeamMember(BaseModel):
 
 class EventBrief(BaseModel):
     id: str
+    time: str = ""  # in Russian words; empty in games of an older version
     title: str
     description: str
 
 
-class RewardedEvent(EventBrief):
+class RatedEvent(EventBrief):
+    """An event with what it can leave behind."""
+
     reward: Card
+    consequence: Card | None = None  # missing in games of an older version
 
 
 class AssessmentInput(BaseModel):
@@ -150,8 +166,9 @@ class AssessmentInput(BaseModel):
     catastrophe: str
     shelter: str
     characters: list[TeamMember]
-    events: list[RewardedEvent]
+    events: list[RatedEvent]
     modifier_limit: int
+    ignored_effect: int  # an effect of this size or smaller does not count
 
 
 class ModifierAnswer(Answer):
@@ -175,7 +192,9 @@ class FinalAssessmentInput(BaseModel):
     event: EventBrief
     characters: list[TeamMember]  # survivors of both bunkers
     inventory: list[Card]
+    consequences: list[Card] = []  # what the failures have left
     modifier_limit: int
+    ignored_effect: int
 
 
 class FinalAssessmentAnswer(Answer):
@@ -206,6 +225,7 @@ class StoryEvent(EventBrief):
     died: str | None = None  # character id
     reward: str | None = None
     reward_holder: str | None = None  # character id
+    consequence: str | None = None  # only when it happened
 
 
 class ChapterInput(BaseModel):
@@ -215,13 +235,16 @@ class ChapterInput(BaseModel):
     catastrophe: str
     shelter: str
     characters: list[StoryCharacter]
-    inventory: list[str] = []  # what the survivors own together; only for the final
+    # What the survivors own together and what still harms them; only for the final.
+    inventory: list[str] = []
+    consequences: list[str] = []
     events: list[StoryEvent]  # only those that were played
     bunker_lost: bool = False  # with everybody who is in it
     characters_can_die: bool = True
     earlier_chapters: list[str] = []  # summaries
     write_epilogue: bool  # true for the last chapter of the game
     words_per_event: int
+    introduction_words: int
     wishes: str = ""
 
 
@@ -234,8 +257,17 @@ class StoryLine(Answer):
 
 
 class EventStory(Answer):
+    """introduction is heard before the roll, lines after it."""
+
     event_id: str
+    introduction: str
     lines: list[StoryLine]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_older_games(cls, data: Any) -> Any:
+        """Saved stories may have no introduction. A default would make the field optional."""
+        return {"introduction": ""} | data if isinstance(data, dict) else data
 
 
 class ChapterAnswer(Answer):

@@ -13,7 +13,7 @@ from app.llm.schemas import (
     EventBrief,
     EventsInput,
     FinalAssessmentInput,
-    RewardedEvent,
+    RatedEvent,
     StoryCharacter,
     StoryEvent,
     TeamInput,
@@ -71,11 +71,12 @@ def test_every_stage(event_count: int, people_count: int | None) -> None:
         for i, c in enumerate(team.characters)
     ]
     events = [
-        RewardedEvent(
+        RatedEvent(
             id=f"e{i}",
             title=e.title,
             description=e.description,
             reward=Card(id=f"r{i}", kind=e.reward.kind, text=e.reward.text),
+            consequence=Card(id=f"x{i}", kind="damage", text=e.consequence),
         )
         for i, e in enumerate(invented.main_events)
     ]
@@ -88,9 +89,10 @@ def test_every_stage(event_count: int, people_count: int | None) -> None:
             characters=members,
             events=events,
             modifier_limit=5,
+            ignored_effect=3,
         ),
     )
-    assert all(abs(m.value) <= 5 for e in assessment.events for m in e.modifiers)
+    assert all(3 < abs(m.value) <= 5 for e in assessment.events for m in e.modifiers)
 
     final = invented.final_event
     final_event = EventBrief(id="f", title=final.title, description=final.description)
@@ -102,16 +104,18 @@ def test_every_stage(event_count: int, people_count: int | None) -> None:
             characters=members,
             inventory=[Card(id="r0", kind="item", text="насос")],
             modifier_limit=15,
+            ignored_effect=3,
         ),
     ).modifiers
 
     story = [
         StoryEvent(
-            **event.model_dump(exclude={"reward"}),
+            **event.model_dump(exclude={"reward", "consequence"}),
             outcome=OUTCOMES[i % 4],
             participants=assessment.events[i].participants,
             died="c0" if i == 3 else None,
             reward=event.reward.text if i % 4 == 0 else None,
+            consequence=event.consequence.text if i % 4 > 1 else None,
         )
         for i, event in enumerate(events)
     ]
@@ -128,9 +132,16 @@ def test_every_stage(event_count: int, people_count: int | None) -> None:
             bunker_lost=True,
             write_epilogue=True,
             words_per_event=60,
+            introduction_words=60,
         ),
         "neutral",
     )
     lines = [line for event in chapter.events for line in event.lines]
     assert not any("{" in line.text for line in lines)
+    # What a failure has left is heard before the next event.
+    assert all(
+        chapter.events[i].introduction != event.description
+        for i, event in enumerate(events)
+        if i % 4 == 3 or i % 4 == 0 and i
+    )
     assert "c0" not in {line.role for event in chapter.events[4:] for line in event.lines}

@@ -8,18 +8,20 @@ from app.game.models import (
     BunkerResult,
     Character,
     CheckResult,
+    Consequence,
     Event,
     EventResult,
+    EventTime,
     Gender,
     Modifier,
     Outcome,
     Reward,
     RewardKind,
     SimulationResult,
+    TimeUnit,
 )
 from app.game.settings import GameSettings
 from app.llm.schemas import ChapterAnswer, EventStory, StoryLine
-from app.pipeline.lengths import LENGTHS
 from app.pipeline.state import SessionState
 from app.pipeline.track import build_track
 from app.speech.effects import Effect
@@ -37,7 +39,8 @@ def check(outcome: Outcome = Outcome.SUCCESS, **values: Any) -> CheckResult:
 
 
 def event(outcome: Outcome = Outcome.SUCCESS, lives: int = 3, **values: Any) -> EventResult:
-    extra = {key: values.pop(key) for key in ("died", "reward", "reward_holder") if key in values}
+    extras = ("died", "reward", "reward_holder", "consequence")
+    extra = {key: values.pop(key) for key in extras if key in values}
     return EventResult(
         **dict(check(outcome, **values)), event_id="", participants=[], lives_left=lives, **extra
     )
@@ -55,19 +58,32 @@ def game(
     final: CheckResult | None = None,
     **values: Any,
 ) -> SessionState:
-    """A finished game: every event has a line of the narrator and one of the doctor."""
+    """A finished game: the first event of a bunker is on day 3, then comes week 2."""
     state = SessionState(**values)
     state.main.characters = [Character(id="m1", name="врач", gender=Gender.FEMALE)]
     state.voices = {"m1": DOCTOR}
     state.simulation = SimulationResult(main=main, reserve=reserve)
     state.reserve_shelter = "Старый подвал."
-    state.final, state.final_event = final, Event(id="final", title="Перевал", description="Идти.")
+    state.final, state.final_event = (
+        final,
+        Event(
+            id="final",
+            title="Перевал",
+            description="Идти.",
+            time=EventTime(amount=2, unit=TimeUnit.YEAR),
+        ),
+    )
     chapters = {"main": main.events, "reserve": reserve.events if reserve else []}
     for key, results in chapters.items():
         events = []
         for number, result in enumerate(results, 1):
             result.event_id = f"{key}{number}"
-            events.append(Event(id=result.event_id, title=f"Беда {number}", description="Ой."))
+            time = (
+                EventTime(amount=3, unit="day") if number == 1 else EventTime(amount=2, unit="week")
+            )
+            events.append(
+                Event(id=result.event_id, title=f"Беда {number}", description="Ой.", time=time)
+            )
         setattr(state, f"{key}_events", events)
     written = {**chapters, "final": [final]} if final else chapters
     last = [key for key, results in written.items() if results][-1]
@@ -77,9 +93,10 @@ def game(
             events=[
                 EventStory(
                     event_id=event_id,
+                    introduction="" if event_id == "main1" else "Снова.",
                     lines=[
-                        StoryLine(role="narrator", text="Было."),
                         StoryLine(role="m1", text="Я"),
+                        StoryLine(role="narrator", text="Было."),
                     ],
                 )
                 for event_id in ids
@@ -106,21 +123,21 @@ def spoken(state: SessionState) -> str:
 
 def test_whole_game_in_order() -> None:
     state = game(bunker(event(), event(roll=1)), bunker(event()), check())
-    turn = ["system: Успех.", "*success", "narrator: Было.", "doctor: Я"]
+    turn = ["system: Успех.", "*success", "doctor: Я", "narrator: Было."]
     chance = "system: Шанс успеха: шестьдесят процентов. Нужно выбросить от одного до шестидесяти."
 
     assert heard(state)[1:] == [
         "*transition",
         "system: Основной бункер.",
-        "system: Событие первое. Беда 1.",
+        "system: Событие первое. Третий день в бункере. Беда 1.",
         "narrator: Ой.",
         chance,
         "*dice",
         "system: Выпало сорок два.",
         *turn,
         "*transition",
-        "system: Событие второе. Беда 2.",
-        "narrator: Ой.",
+        "system: Событие второе. Вторая неделя в бункере. Беда 2.",
+        "narrator: Снова.",
         chance,
         "*dice",
         "system: Выпала единица.",
@@ -129,16 +146,16 @@ def test_whole_game_in_order() -> None:
         "*transition",
         "system: Резервный бункер.",
         "narrator: Старый подвал.",
-        "system: Событие первое. Беда 1.",
-        "narrator: Ой.",
+        "system: Событие первое. Третий день в бункере. Беда 1.",
+        "narrator: Снова.",
         chance,
         "*dice",
         "system: Выпало сорок два.",
         *turn,
         "system: Резервный бункер выстоял.",
         "*transition",
-        "system: Финал. Перевал.",
-        "narrator: Идти.",
+        "system: Финал. Второй год. Перевал.",
+        "narrator: Снова.",
         chance,
         "*dice",
         "system: Выпало сорок два.",
@@ -171,6 +188,10 @@ def test_lost_game_without_a_reserve() -> None:
     [
         (event(Outcome.FAILURE, lives=2), "Бункер теряет жизнь. Осталось две жизни."),
         (event(Outcome.FAILURE, lives=1), "Бункер теряет жизнь. Осталась одна жизнь."),
+        (
+            event(Outcome.FAILURE, lives=2, consequence=Consequence(id="c", text="сырость")),
+            "Осталось две жизни. Последствие: сырость.",
+        ),
         (event(Outcome.CRITICAL_FAILURE, lives=5, died="m1"), "пять жизней. Погибает врач."),
         (
             event(
@@ -208,7 +229,7 @@ def test_success_changes_nothing_and_the_last_death_ends_the_bunker() -> None:
         ({"chance": 100}, "сто процентов. Успех обеспечен."),
         (
             {"base_chance": 80, "modifiers_total": 35, "chance": 95},
-            "Все карты вместе: плюс тридцать пять. Выше шанс быть не может."
+            "Вместе карты дают предел: плюс тридцать пять. Выше шанс быть не может."
             " Нужно выбросить от одного до девяноста пяти.",
         ),
         ({"base_chance": 20, "modifiers_total": -35, "chance": 5}, "Ниже шанс быть не может."),
@@ -218,22 +239,22 @@ def test_chance(values: dict[str, int], expected: str) -> None:
     assert expected in spoken(game(bunker(event(**values))))
 
 
-@pytest.mark.parametrize("length", LENGTHS)
-def test_main_reasons(length: str) -> None:
+def test_all_reasons_are_told_strongest_first() -> None:
     modifiers = [
         Modifier(source_id=str(value), value=value, reason=f"карта {abs(value)}.")
-        for value in (2, -8, 15, 6)
+        for value in (4, -8, 15, -20, 6)
     ]
-    result = event(modifiers=modifiers, modifiers_total=15, chance=75)
-    text = spoken(game(bunker(result), length=length))
-    reasons = ["Карта 15: плюс пятнадцать.", "Карта 8: минус восемь.", "Карта 6: плюс шесть."]
-    assert " ".join(reasons[: LENGTHS[length].reasons]) + " Нужно" in text
+    text = spoken(game(bunker(event(modifiers=modifiers, modifiers_total=-3, chance=57))))
+    assert (
+        "Что помогает: карта 15, плюс пятнадцать; карта 6, плюс шесть; карта 4, плюс четыре."
+        " Что мешает: карта 20, минус двадцать; карта 8, минус восемь. Нужно"
+    ) in text
 
 
 def test_capped_cards_are_explained() -> None:
     modifiers = [Modifier(source_id=str(i), value=-20, reason="Карта") for i in range(2)]
     text = spoken(game(bunker(event(modifiers=modifiers, modifiers_total=-35, chance=25))))
-    assert "Карта: минус двадцать. Все карты вместе: минус тридцать пять. Нужно" in text
+    assert "; Карта, минус двадцать. Вместе карты дают предел: минус тридцать пять. Нужно" in text
 
 
 @pytest.mark.parametrize(

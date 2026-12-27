@@ -4,7 +4,7 @@ Recognition is cached. Creative stages are not, otherwise every game would get t
 the caller stores their results.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from string import Template
 
@@ -64,9 +64,17 @@ def recognize_team(
 
 
 def invent_events(
-    provider: Provider, data: EventsInput, tone: str, admin_instructions: str = ""
+    provider: Provider,
+    data: EventsInput,
+    tone: str,
+    admin_instructions: str = "",
+    check_times: Callable[[EventsAnswer], None] | None = None,
 ) -> EventsAnswer:
-    """Invent the events of both bunkers and the final event."""
+    """Invent the events of both bunkers and the final event.
+
+    check_times raises ValueError when the events are not in the order of time; the rules of time
+    belong to the game, so the caller brings them.
+    """
 
     def check(answer: EventsAnswer) -> None:
         for name, expected, events in (
@@ -77,6 +85,8 @@ def invent_events(
                 raise ValueError(f"{name} must have exactly {expected} events, not {len(events)}")
         if data.reserve_event_count and not answer.reserve_shelter.strip():
             raise ValueError("reserve_shelter must not be empty")
+        if check_times:
+            check_times(answer)
 
     instructions = _prompt("events", tone, admin_instructions)
     return ask(provider, Request(instructions, data, EventsAnswer, check=check))
@@ -89,6 +99,7 @@ def assess_events(
     characters = {c.id for c in data.characters}
     sources = {card.id for c in data.characters for card in c.cards}
     sources |= {event.reward.id for event in data.events}
+    sources |= {event.consequence.id for event in data.events if event.consequence}
 
     def check(answer: AssessmentAnswer) -> None:
         _require_same_events(data.events, answer.events)
@@ -100,7 +111,7 @@ def assess_events(
                 "source_id",
                 (m.source_id for m in event.modifiers),
                 sources,
-                "the id of a card or of a possible reward, not of a character or an event",
+                "the id of a card, a reward or a consequence, not of a character or an event",
             )
 
     instructions = _prompt("assessment", admin_instructions=admin_instructions)
@@ -112,14 +123,14 @@ def assess_final(
 ) -> FinalAssessmentAnswer:
     """Judge how everything that is left affects the final event."""
     sources = {card.id for c in data.characters for card in c.cards}
-    sources |= {card.id for card in data.inventory}
+    sources |= {card.id for card in [*data.inventory, *data.consequences]}
 
     def check(answer: FinalAssessmentAnswer) -> None:
         _require_known(
             "source_id",
             (m.source_id for m in answer.modifiers),
             sources,
-            "the id of a card or of an entry of inventory, not of a character or the event",
+            "the id of a card or of an entry of inventory or consequences, not of a character",
         )
 
     instructions = _prompt("final_assessment", admin_instructions=admin_instructions)
@@ -136,19 +147,31 @@ def write_chapter(
         _require_same_events(data.events, answer.events)
         dead: set[str] = set()
         for event, story in zip(data.events, answer.events, strict=True):
-            if not story.lines:
-                raise ValueError(f"event {event.id} has no lines")
             _require_speakers(f"event {event.id}", story.lines, roles, dead)
             if event.died:  # after the check: the last words are fine
                 dead.add(event.died)
         if data.bunker_lost:
             dead = roles - {NARRATOR}
         _require_speakers("epilogue", answer.epilogue, roles, dead)
-        if data.write_epilogue and not answer.epilogue:
-            raise ValueError("epilogue must not be empty")
+        parts = {f"event {story.event_id}": story.lines for story in answer.events}
+        if data.write_epilogue:
+            parts["epilogue"] = answer.epilogue
+        silent = [where for where, lines in parts.items() if not _until_narrator(lines)]
+        if silent:
+            raise ValueError(f'no line of the "{NARRATOR}" in: {", ".join(silent)}')
 
     instructions = _prompt("stories", tone, admin_instructions)
-    return ask(provider, Request(instructions, data, ChapterAnswer, check=check))
+    answer = ask(provider, Request(instructions, data, ChapterAnswer, check=check))
+    for story in answer.events:
+        story.lines = _until_narrator(story.lines)
+    answer.epilogue = _until_narrator(answer.epilogue)
+    return answer
+
+
+def _until_narrator(lines: list[StoryLine]) -> list[StoryLine]:
+    """Drop the lines of characters at the end: the narrator has the last word."""
+    last = max((n for n, line in enumerate(lines, 1) if line.role == NARRATOR), default=0)
+    return lines[:last]
 
 
 def _prompt(name: str, tone: str | None = None, admin_instructions: str = "") -> str:

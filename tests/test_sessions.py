@@ -17,7 +17,13 @@ from app.core.security import hash_password
 from app.core.sessions import Status, save_session
 from app.llm.demo import DemoProvider
 from app.llm.errors import UnavailableError
-from app.llm.schemas import AssessmentInput, ChapterInput, FinalAssessmentInput, TeamAnswer
+from app.llm.schemas import (
+    AssessmentInput,
+    ChapterInput,
+    EventsInput,
+    FinalAssessmentInput,
+    TeamAnswer,
+)
 from app.main import create_app
 from app.pipeline.state import SessionState
 from app.pipeline.worker import Worker
@@ -112,11 +118,78 @@ def test_writer_gets_the_reasons_that_are_heard(
     work(client)
 
     result = stored()[1].simulation.main.events[0]
-    strongest = max(result.modifiers, key=lambda m: abs(m.value))
-    [reason] = sent[0].events[0].reasons  # a brief story tells one
-    assert reason.text == strongest.reason
-    assert reason.effect == ("helps" if strongest.value > 0 else "harms")
+    reasons = {r.text: r.effect for r in sent[0].events[0].reasons}
+    assert reasons == {m.reason: "helps" if m.value > 0 else "harms" for m in result.modifiers}
     assert not sent[0].characters_can_die
+
+
+def test_failures_are_felt_later(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = []
+    complete = DemoProvider.complete
+    monkeypatch.setattr(
+        DemoProvider, "complete", lambda self, r: sent.append(r.data) or complete(self, r)
+    )
+    options = {
+        "setting.main_base_chance": "0",
+        "setting.modifiers_total_limit": "0",
+        "setting.lives_per_bunker": "20",
+        "setting.characters_can_die": "no",
+        "setting.events_per_bunker": "2",
+    }
+    send(client, review_form(start(client, options)), "confirm")
+    work(client)
+
+    state = stored()[1]
+    harm = state.simulation.main.events[0].consequence
+    assert harm == state.main_events[0].consequence
+    assert harm.id in {m.source_id for m in state.simulation.main.events[1].modifiers}
+    chapter = next(data for data in sent if isinstance(data, ChapterInput))
+    assert chapter.events[0].consequence == harm.text and chapter.events[0].time == "третий день"
+    final = next(data for data in sent if isinstance(data, FinalAssessmentInput))
+    assert harm.id in {card.id for card in final.consequences}
+    page = client.get("/sessions/1").text
+    assert f"Последствие: {harm.text}" in page and "Третий день в бункере" in page
+    assert state.chapters["main"].events[1].introduction in page
+
+
+@pytest.mark.parametrize(
+    ("times", "reasons"),
+    [
+        (
+            [(3, "day"), (3, "day"), (2, "year")],
+            ["main_events, event 2: day 3 is not later than day 3 of main_events, event 1"],
+        ),
+        (
+            [(0, "day"), (2, "month"), (40, "day")],
+            ["event 1: the amount of time must be from 1 to 999", "final_event: day 40 is not"],
+        ),
+    ],
+)
+def test_time_has_to_go_on(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, times: list, reasons: list[str]
+) -> None:
+    complete = DemoProvider.complete
+    corrections = []
+
+    def wrong_once(self: DemoProvider, request) -> str:
+        answer = complete(self, request)
+        if not isinstance(request.data, EventsInput):
+            return answer
+        corrections.append(request.instructions)
+        if len(corrections) > 1:
+            return answer
+        answer = json.loads(answer)
+        for event, (amount, unit) in zip(
+            [*answer["main_events"], answer["final_event"]], times, strict=True
+        ):
+            event["time"] = {"amount": amount, "unit": unit}
+        return json.dumps(answer)
+
+    monkeypatch.setattr(DemoProvider, "complete", wrong_once)
+    send(client, review_form(start(client, {"setting.events_per_bunker": "2"})), "confirm")
+    work(client)
+    assert stored()[0] == Status.DONE
+    assert len(corrections) == 2 and all(reason in corrections[1] for reason in reasons)
 
 
 def test_unknown_gender_follows_the_voice(
@@ -198,10 +271,21 @@ def test_session_of_an_older_version(client: TestClient) -> None:
     send(client, review_form(start(client)), "confirm")
     work(client)
     with db.connect(load_config().db_path) as conn:
-        conn.execute("UPDATE sessions SET state = json_remove(state, '$.audio_file', '$.length')")
+        state = json.loads(conn.execute("SELECT state FROM sessions").fetchone()[0])
+        del state["audio_file"], state["length"]
+        for event in [*state["main_events"], state["final_event"]]:
+            del event["time"], event["consequence"]
+        del state["simulation"]["main"]["consequences"]
+        for result in state["simulation"]["main"]["events"]:
+            del result["consequence"]
+        for chapter in state["chapters"].values():
+            for story in chapter["events"]:
+                del story["introduction"]
+        conn.execute("UPDATE sessions SET state = ?", (json.dumps(state),))
 
     page = client.get("/sessions/1")
     assert page.status_code == 200 and "Эпилог" in page.text and "<audio" not in page.text
+    assert state["main_events"][0]["description"] in page.text  # instead of the introduction
     assert client.get("/sessions/1/story.mp3").status_code == 404
 
 

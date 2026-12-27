@@ -40,13 +40,14 @@
   {% for event in chapter.events %}
   <article class="card">
     <h3>{{ event.title | plain }}</h3>
-    <p>{{ event.description | plain }}</p>
+    {% if event.time %}<p class="muted">{{ event.time }}{% if chapter.key != "final" %} в бункере{% endif %}</p>{% endif %}
+    <p>{{ event.introduction | plain }}</p>
     <div class="check-result">
       <p>Шанс успеха <b>{{ event.result.chance }}%</b> <span class="muted">(база {{ event.result.base_chance }}%, карты {{ "%+d" | format(event.result.modifiers_total) }}
         {%- if event.result.base_chance + event.result.modifiers_total != event.result.chance %}, предел {{ event.result.chance }}%{% endif %})</span></p>
-      {% if event.result.modifiers %}
+      {% if event.modifiers %}
       <ul>
-        {% for modifier in event.result.modifiers %}
+        {% for modifier in event.modifiers %}
         <li><b>{{ "%+d" | format(modifier.value) }}</b> {{ modifier.reason | plain }}</li>
         {% endfor %}
       </ul>

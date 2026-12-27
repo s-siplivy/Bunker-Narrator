@@ -6,15 +6,16 @@ results. So the audio cannot tell another outcome than the dice.
 
 from collections.abc import Iterator
 
-from app.game.models import CheckResult, EventResult, Outcome, RewardKind
+from app.game.models import CheckResult, EventResult, Modifier, Outcome, RewardKind
 from app.game.settings import GameSettings
 from app.llm.schemas import NARRATOR, StoryLine
 from app.pipeline.chapters import (
     Chapter,
     PlayedEvent,
     describe_end,
+    describe_time,
     played_chapters,
-    spoken_reasons,
+    split_modifiers,
 )
 from app.pipeline.state import SessionState
 from app.speech.effects import Effect
@@ -48,11 +49,7 @@ def build_track(state: SessionState) -> list[Item]:
         for number, played in enumerate(chapter.events, 1):
             if number > 1:
                 items += [LONG, Effect.TRANSITION, SHORT]
-            is_final = chapter.key == "final"
-            items += _system(
-                f"{'Финал' if is_final else f'Событие {ordinal(number, "е")}'}."
-                f" {played.event.title}."
-            )
+            items += _system(_heading(chapter, number, played))
             items += _event(state, played, names)
         items += _ending(chapter, state.settings.characters_can_die)
     if not any(chapter.key == "final" for chapter in chapters):
@@ -64,11 +61,21 @@ def build_track(state: SessionState) -> list[Item]:
     return [*items, LONG]
 
 
+def _heading(chapter: Chapter, number: int, played: PlayedEvent) -> str:
+    time = describe_time(played.event.time)
+    if chapter.key == "final":
+        parts = ["Финал", time.capitalize(), played.event.title]
+    else:
+        when = f"{time.capitalize()} в бункере" if time else ""
+        parts = [f"Событие {ordinal(number, 'е')}", when, played.event.title]
+    return " ".join(f"{part}." for part in parts if part)
+
+
 def _event(state: SessionState, played: PlayedEvent, names: dict[str, str]) -> Iterator[Item]:
     result = played.result
     meaning, effect = OUTCOMES[result.outcome]
-    yield from _narrator(played.event.description)
-    yield from _system(_chance(result, state.settings, state.length))
+    yield from _narrator(played.introduction)
+    yield from _system(_chance(result, state.settings))
     yield Effect.DICE
     yield NORMAL
     yield from _system(
@@ -97,16 +104,17 @@ def _range(low: int, high: int) -> str:
     return f"От {cardinal(low, genitive=True)} до {cardinal(high, genitive=True)}"
 
 
-def _chance(result: CheckResult, settings: GameSettings, length: str) -> str:
-    """Tell the chance, the cards that changed it most, and what has to be rolled."""
+def _chance(result: CheckResult, settings: GameSettings) -> str:
+    """Tell the chance, everything that changed it, and what has to be rolled."""
     sentences = [f"Шанс успеха: {counted(result.chance, PERCENT)}."]
-    for modifier in spoken_reasons(result, length):
-        reason = modifier.reason.strip().rstrip(".,:;!")
-        reason = reason[:1].upper() + reason[1:]
-        sentences.append(f"{reason}: {_signed(modifier.value)}.")
+    helps, harms = split_modifiers(result)
+    if helps:
+        sentences.append(f"Что помогает: {_reasons(helps)}.")
+    if harms:
+        sentences.append(f"Что мешает: {_reasons(harms)}.")
     # Limits are told, otherwise the reasons would not add up to the chance.
     if sum(modifier.value for modifier in result.modifiers) != result.modifiers_total:
-        sentences.append(f"Все карты вместе: {_signed(result.modifiers_total)}.")
+        sentences.append(f"Вместе карты дают предел: {_signed(result.modifiers_total)}.")
     computed = result.base_chance + result.modifiers_total
     if computed > settings.highest_chance:
         sentences.append("Выше шанс быть не может.")
@@ -123,6 +131,10 @@ def _chance(result: CheckResult, settings: GameSettings, length: str) -> str:
     else:
         sentences.append(f"Нужно выбросить {_range(1, result.chance).lower()}.")
     return " ".join(sentences)
+
+
+def _reasons(modifiers: list[Modifier]) -> str:
+    return "; ".join(f"{m.reason.strip().rstrip('.,:;!')}, {_signed(m.value)}" for m in modifiers)
 
 
 def _signed(value: int) -> str:
@@ -144,6 +156,8 @@ def _changes(result: CheckResult, names: dict[str, str]) -> str:
             sentences.append(f"Его получает {names[result.reward_holder]}.")
     elif result.reward:
         sentences.append(f"Бункер получает: {result.reward.text}.")
+    if result.consequence:
+        sentences.append(f"Последствие: {result.consequence.text}.")
     return " ".join(sentences)
 
 

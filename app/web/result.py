@@ -4,7 +4,14 @@ from typing import Any
 
 from app.game.models import CheckResult, EventResult, Outcome, RewardKind
 from app.llm.schemas import NARRATOR, StoryLine
-from app.pipeline.chapters import Chapter, PlayedEvent, describe_end, played_chapters
+from app.pipeline.chapters import (
+    Chapter,
+    PlayedEvent,
+    describe_end,
+    describe_time,
+    played_chapters,
+    split_modifiers,
+)
 from app.pipeline.state import SessionState
 
 TITLES = {"main": "Основной бункер", "reserve": "Резервный бункер", "final": "Финал"}
@@ -28,6 +35,7 @@ def _chapter(chapter: Chapter, names: dict[str, str], can_die: bool) -> dict[str
     if chapter.key != "final":
         ending = describe_end(chapter, "Бункер", can_die)
     return {
+        "key": chapter.key,
         "title": TITLES[chapter.key],
         # The shelter of the main bunker is on a card, that of the reserve one was invented.
         "shelter": chapter.shelter if chapter.key == "reserve" else "",
@@ -39,10 +47,13 @@ def _chapter(chapter: Chapter, names: dict[str, str], can_die: bool) -> dict[str
 
 def _event(played: PlayedEvent, names: dict[str, str]) -> dict[str, Any]:
     result = played.result
+    helps, harms = split_modifiers(result)
     return {
+        "time": describe_time(played.event.time).capitalize(),
         "title": played.event.title,
-        "description": played.event.description,
+        "introduction": played.introduction,
         "result": result,
+        "modifiers": helps + harms,
         "outcome": OUTCOMES[result.outcome],
         "lines": _lines(played.lines, names),
         "changes": _changes(result, names),
@@ -62,6 +73,8 @@ def _changes(result: CheckResult, names: dict[str, str]) -> list[str]:
         changes.append(f"Новое умение: {result.reward.text} ({holder})")
     elif result.reward:
         changes.append(f"Получено: {result.reward.text}")
+    if result.consequence:
+        changes.append(f"Последствие: {result.consequence.text}")
     return changes
 
 

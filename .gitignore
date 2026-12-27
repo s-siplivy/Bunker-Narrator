@@ -29,3 +29,6 @@ __pycache__/
 .claude/settings.local.json
 Thumbs.db
 .DS_Store
+
+# Working copies of parallel agents
+.claude/worktrees/

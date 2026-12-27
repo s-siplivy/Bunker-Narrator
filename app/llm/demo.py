@@ -1,18 +1,33 @@
 """Demo provider: canned Russian answers for every stage, without a key and without a network.
 
-The answers fit the data of the request, so a whole game can run on them.
+The texts of the events are in demo_texts.py. The answers fit the data of the request,
+so a whole game can run on them.
 """
 
 import re
+from collections.abc import Iterator
+from itertools import cycle
 from typing import Any
 
 from pydantic import BaseModel
 
+from app.llm.demo_texts import (
+    AFTER_DEATH,
+    CARD_EFFECTS,
+    FILLERS,
+    FINAL_EVENT,
+    FINAL_FILLERS,
+    MAIN_EVENTS,
+    RESERVE_EVENTS,
+    DemoEvent,
+    Effects,
+)
 from app.llm.provider import Request
 from app.llm.schemas import (
     NARRATOR,
     AssessmentAnswer,
     AssessmentInput,
+    Card,
     ChapterAnswer,
     ChapterInput,
     CharacterAnswer,
@@ -29,7 +44,6 @@ from app.llm.schemas import (
     PingAnswer,
     PingInput,
     RewardAnswer,
-    RewardKind,
     ScenarioAnswer,
     ScenarioInput,
     StoryCharacter,
@@ -37,13 +51,14 @@ from app.llm.schemas import (
     StoryLine,
     TeamAnswer,
     TeamInput,
-    TeamMember,
+    TimeAnswer,
     TraitAnswer,
 )
 
 DEFAULT_PEOPLE = {"main": 4, "reserve": 3}
-MODIFIER_VALUES = (10, 6, 8, 5, 12)
-HARMFUL = ("Фобия", "Характер")  # as in the canned characters
+UNKNOWN_VALUES = (12, 6, 18, 9)  # for cards that a player has written
+HARMFUL = ("Фобия", "Характер")
+REPEATED = "Снова беда: "  # when a game has more events than there are texts
 
 
 class DemoProvider:
@@ -148,7 +163,7 @@ PEOPLE = (
         "female",
         "Багаж: сундук с костюмами",
         "Профессия: актриса театра",
-        "Здоровье: полностью здорова",
+        "Здоровье: крепкие лёгкие и выносливость",
         "Фобия: боязнь крыс",
         "Хобби: скалолазание",
     ),
@@ -192,150 +207,60 @@ def _repeat(index: int) -> int:
 # --- Events
 
 
-def _event(title: str, description: str, reward: str, kind: RewardKind) -> EventAnswer:
-    return EventAnswer(
-        title=title, description=description, reward=RewardAnswer(text=reward, kind=kind)
-    )
-
-
-MAIN_EVENTS = (
-    _event(
-        "Тишина в генераторной",
-        "На третий день генератор захлебнулся и замолчал. Лампы гаснут одна за другой, а воздух"
-        " быстро становится тяжёлым. Запустить машину нужно до того, как остынет бункер.",
-        "исправный запасной генератор",
-        "item",
-    ),
-    _event(
-        "Стук снаружи",
-        "Среди ночи кто-то стучит в наружную дверь. Голос просит впустить его и обещает"
-        " рассказать, где лежат припасы. В мутном глазке видна только тень.",
-        "карта соседних складов",
-        "item",
-    ),
-    _event(
-        "Мутная вода",
-        "Вода из бака пахнет железом и болотом. Утром у двоих начинается лихорадка. Чистых канистр"
-        " осталось на несколько дней.",
-        "надёжный фильтр для воды",
-        "item",
-    ),
-    _event(
-        "Кто взял консервы",
-        "При пересчёте запасов не хватает целого ящика тушёнки. Все смотрят друг на друга, и"
-        " старые обиды выходят наружу. Ещё немного, и бункер расколется на два лагеря.",
-        "умение мирить людей",
-        "skill",
-    ),
-    _event(
-        "Трещина в стене",
-        "После подземного толчка по бетону поползла трещина. Из неё тянет холодом, а дозиметр"
-        " начинает тревожно щёлкать. Стена может не выдержать второго толчка.",
-        "укреплённая стена",
-        "item",
-    ),
-    _event(
-        "Голос в эфире",
-        "Старая рация вдруг оживает. Кто-то повторяет странные цифры и просит ответить. Сигнал"
-        " слабеет с каждой минутой, а батарея почти пуста.",
-        "умение настраивать дальнюю связь",
-        "skill",
-    ),
-    _event(
-        "Зелёная комната",
-        "Последние овощи в теплице покрылись серым налётом. Если болезнь перейдёт на семена,"
-        " свежей еды больше не будет. Решать надо сегодня.",
-        "устойчивые к болезням семена",
-        "item",
-    ),
-)
-
-RESERVE_EVENTS = (
-    _event(
-        "Дверь не закрывается",
-        "Ржавая дверь резервного бункера осталась приоткрытой на ладонь. Зам+ок сломан, а снаружи"
-        " поднимается ледяная буря. Через час внутри будет так же холодно, как на поверхности.",
-        "прочный засов",
-        "item",
-    ),
-    _event(
-        "Крысиный ход",
-        "За стеной слышен шорох, и к утру половина сухарей исчезает. Крыс здесь намного больше,"
-        " чем людей. Следующей ночью они придут снова.",
-        "привычка спать вполглаза",
-        "skill",
-    ),
-    _event(
-        "Вода по щиколотку",
-        "Лопнула старая труба, и тёмная вода быстро заливает пол. Рядом под напряжением искрит"
-        " щиток. Сухим остаётся только узкий проход.",
-        "ручной насос",
-        "item",
-    ),
-    _event(
-        "Чужой огонь",
-        "К бункеру вышли трое с факелами и ружьём. Они уверены, что это место принадлежит им."
-        " Уходить в метель они не собираются.",
-        "умение торговаться",
-        "skill",
-    ),
-    _event(
-        "Угарный дым",
-        "Самодельная печь потянула дым обратно в комнату. Люди просыпаются с тяжёлой головой, а"
-        " кто-то не просыпается вовсе. Вытяжка забита снегом и пеплом.",
-        "исправная вытяжка",
-        "item",
-    ),
-    _event(
-        "Последняя банка",
-        "На полке осталась одна банка фасоли. До ближайшего склада два километра темноты и"
-        " радиации. Голод уже сильнее страха.",
-        "ящик консервов",
-        "item",
-    ),
-    _event(
-        "Обвал",
-        "Потолок дальней комнаты рухнул и перекрыл запасной выход. Сверху продолжают сыпаться"
-        " камни. Балки стонут и вот-вот сломаются.",
-        "умение чувствовать опасность",
-        "skill",
-    ),
-)
-
-FINAL_EVENT = FinalEventAnswer(
-    title="Дорога к солнцу",
-    description=(
-        "Запасы закончились, и двери бункера пора открыть. По слухам, за горами уже видно солнце и"
-        " живут люди. Туда ведёт один замёрзший перевал, и идти по нему нужно всем вместе."
-    ),
-)
-
-
 def _events(data: EventsInput) -> EventsAnswer:
-    has_reserve = data.reserve_event_count > 0
+    count = max(data.main_event_count, data.reserve_event_count)
     return EventsAnswer(
-        main_events=_take(MAIN_EVENTS, data.main_event_count, data.description_words),
+        main_events=_take(MAIN_EVENTS, MAIN_TIMES, data.main_event_count, data.description_words),
         reserve_shelter=(
             "Резервный бункер оказался старым подвалом под разрушенным заводом. Здесь тесно, сыро"
             " и холодно, а припасов хватит на пару месяцев."
         )
-        if has_reserve
+        if data.reserve_event_count
         else "",
-        reserve_events=_take(RESERVE_EVENTS, data.reserve_event_count, data.description_words),
-        final_event=FINAL_EVENT.model_copy(
-            update={"description": _shorten(FINAL_EVENT.description, data.description_words)}
+        reserve_events=_take(
+            RESERVE_EVENTS, RESERVE_TIMES, data.reserve_event_count, data.description_words
+        ),
+        final_event=FinalEventAnswer(
+            time=_final_time(count),
+            title=FINAL_EVENT.title,
+            description=_shorten(FINAL_EVENT.description, data.description_words),
         ),
     )
 
 
-def _take(pool: tuple[EventAnswer, ...], count: int, words: int) -> list[EventAnswer]:
+# The first events; later ones come one month after another.
+MAIN_TIMES = ((3, "day"), (12, "day"), (4, "week"), (3, "month"), (5, "month"))
+RESERVE_TIMES = ((2, "day"), (9, "day"), (3, "week"), (2, "month"), (4, "month"))
+
+
+def _final_time(count: int) -> TimeAnswer:
+    last = count + 1  # a month that is after all events, see _time
+    return (
+        TimeAnswer(amount=2, unit="year") if last <= 12 else TimeAnswer(amount=last, unit="month")
+    )
+
+
+def _time(times: tuple[tuple[int, str], ...], index: int) -> TimeAnswer:
+    amount, unit = times[index] if index < len(times) else (index + 1, "month")
+    return TimeAnswer(amount=amount, unit=unit)
+
+
+def _take(
+    pool: tuple[DemoEvent, ...], times: tuple[tuple[int, str], ...], count: int, words: int
+) -> list[EventAnswer]:
     events = []
     for index in range(count):
         event = pool[index % len(pool)]
-        event = event.model_copy(update={"description": _shorten(event.description, words)})
-        if index >= len(pool):
-            event = event.model_copy(update={"title": f"Снова беда: {event.title.lower()}"})
-        events.append(event)
+        is_new = index < len(pool)
+        events.append(
+            EventAnswer(
+                time=_time(times, index),
+                title=event.title if is_new else f"{REPEATED}{event.title.lower()}",
+                description=_shorten(event.description, words),
+                reward=RewardAnswer(text=event.reward, kind=event.kind),
+                consequence=event.consequence,
+            )
+        )
     return events
 
 
@@ -349,123 +274,102 @@ def _shorten(text: str, words: int) -> str:
     return first
 
 
+def _known(title: str) -> DemoEvent | None:
+    """Find the texts of an event; None if another provider has invented it."""
+    return BY_TITLE.get(title.removeprefix(REPEATED).lower())
+
+
+BY_TITLE = {event.title.lower(): event for event in (*MAIN_EVENTS, *RESERVE_EVENTS, FINAL_EVENT)}
+
+
 # --- Assessment
 
 
 def _assessment(data: AssessmentInput) -> AssessmentAnswer:
+    cards = [card for character in data.characters for card in character.cards]
     events = []
     for index, event in enumerate(data.events):
-        team = _rotate(data.characters, index)[:2]
-        modifiers = _modifiers(team, index, data.modifier_limit)
-        if index:
-            reward = data.events[index - 1].reward
-            value = min(5, data.modifier_limit)
-            modifiers.append(_modifier(reward.id, reward.text, value))
+        earlier = data.events[:index]
+        left = [card for e in earlier for card in (e.reward, e.consequence) if card]
+        modifiers = _modifiers([*cards, *left], event.title, index, data)
+        values = {m.source_id: m.value for m in modifiers}
+        # Those with the most useful cards; the rotation decides between equals.
+        ranked = sorted(
+            _rotate(data.characters, index),
+            key=lambda c: -sum(values.get(card.id, 0) for card in c.cards),
+        )
         events.append(
             EventAssessmentAnswer(
-                event_id=event.id, participants=[c.id for c in team], modifiers=modifiers
+                event_id=event.id, participants=[c.id for c in ranked[:2]], modifiers=modifiers
             )
         )
     return AssessmentAnswer(events=events)
 
 
 def _final_assessment(data: FinalAssessmentInput) -> FinalAssessmentAnswer:
-    modifiers = _modifiers(data.characters[:3], 0, data.modifier_limit)
-    if data.inventory:
-        thing = data.inventory[-1]
-        modifiers.append(_modifier(thing.id, thing.text, min(7, data.modifier_limit)))
-    return FinalAssessmentAnswer(modifiers=modifiers)
+    cards = [card for character in data.characters for card in character.cards]
+    everything = [*cards, *data.inventory, *data.consequences]
+    return FinalAssessmentAnswer(modifiers=_modifiers(everything, data.event.title, 0, data))
 
 
-def _modifiers(team: list[TeamMember], start: int, limit: int) -> list[ModifierAnswer]:
+def _modifiers(
+    cards: list[Card], title: str, start: int, data: AssessmentInput | FinalAssessmentInput
+) -> list[ModifierAnswer]:
+    event = _known(title)
     modifiers = []
-    for index, character in enumerate(team, start):
-        # Health can go either way, so it is left out.
-        cards = [card for card in character.cards if not card.text.startswith("Здоровье")]
-        if cards:
-            card = cards[index % len(cards)]
-            value = min(limit, MODIFIER_VALUES[index % len(MODIFIER_VALUES)])
-            harmful = card.text.startswith(HARMFUL)
-            modifiers.append(_modifier(card.id, card.text, -value if harmful else value))
+    for index, card in enumerate(cards, start):
+        subject = card.text.split(":", 1)[-1].strip().rstrip(".")
+        effects = EFFECTS.get(subject)
+        if effects is not None and event:
+            value, reason = effects.get(event.topic, (0, ""))
+        elif index % 4 == 0:  # a quarter of the unknown cards matters
+            value = UNKNOWN_VALUES[index // 4 % len(UNKNOWN_VALUES)]
+            is_harmful = card.kind == "damage" or card.text.startswith(HARMFUL)
+            value = -value if is_harmful else value
+            # These words fit a noun of any gender and number.
+            reason = f"{subject or 'карта'} сейчас {'некстати' if is_harmful else 'кстати'}"
+        else:
+            continue
+        value = max(-data.modifier_limit, min(data.modifier_limit, value))
+        # A second flashlight does not help, and the same words twice sound like a mistake.
+        if abs(value) > data.ignored_effect and reason not in (m.reason for m in modifiers):
+            modifiers.append(ModifierAnswer(source_id=card.id, reason=reason, value=value))
     return modifiers
 
 
-def _modifier(source_id: str, text: str, value: int) -> ModifierAnswer:
-    subject = text.split(":", 1)[-1].strip() or "карта"
-    reason = f"{'помогает' if value > 0 else 'мешает'} {subject}"
-    return ModifierAnswer(source_id=source_id, reason=reason, value=value)
+EFFECTS: dict[str, Effects] = CARD_EFFECTS | {
+    text: effects
+    for event in (*MAIN_EVENTS, *RESERVE_EVENTS)
+    for text, effects in (
+        (event.reward, event.reward_effects),
+        (event.consequence, event.consequence_effects),
+    )
+}
 
 
 # --- Stories
-
-# {name} is the character, {a} the feminine ending of a past tense verb.
-STORY_LINES = {
-    "critical_success": (
-        "Всё получилось даже лучше, чем они надеялись. {Name} сразу понял{a}, что делать, и"
-        " остальные подхватили без лишних слов.",
-        "Никто не ожидал такой удачи. {Name} действовал{a} так уверенно, будто всю жизнь"
-        " готовил{as_} к этому часу.",
-    ),
-    "success": (
-        "Было страшно, но они справились. {Name} взял{a} дело на себя, а остальные помогали, чем"
-        " могли.",
-        "Работали до глубокой ночи, почти без слов. К утру {name} устало сел{a} у стены:"
-        " опасность миновала.",
-    ),
-    "failure": (
-        "На этот раз не вышло. {Name} сделал{a} всё, что мог{la}, но времени не хватило, и бункер"
-        " дорого заплатил за эту ночь.",
-        "Они спорили слишком долго. Когда {name} наконец решил{as_} действовать, было уже поздно.",
-    ),
-    "critical_failure": (
-        "Всё пошло прахом с первой минуты. {Name} успел{a} только крикнуть, и свет погас.",
-        "Это была настоящая катастрофа. {Name} кинул{as_} к выходу, но там уже был только дым.",
-    ),
-}
-QUOTES = {
-    "critical_success": ("Вот это да! Кажется, нам наконец повезло.", "Запомните этот день!"),
-    "success": ("Фух. Справились, и ладно.", "Живы, и это главное."),
-    "failure": ("Мы ещё пожалеем об этом.", "Простите меня. Я надеялся на лучшее."),
-    "critical_failure": ("Все назад! Быстро!", "Нет, только не это!"),
-}
-# Added until an event has the length that was asked for; they fit every outcome.
-FILLERS = (
-    "За стеной глухо ворочался ветер, и с потолка сыпалась мелкая бетонная пыль. Каждый старался не"
-    " смотреть на часы, но стрелки всё равно бежали слишком быстро.",
-    "Кто-то предложил всё бросить и просто ждать. Ему не ответили. В таких местах быстро понимаешь,"
-    " что ожидание обходится дороже любой ошибки.",
-    "Свет фонаря дрожал на мокрых стенах. Инструменты передавали из рук в руки, говорили шёпотом и"
-    " прислушивались к каждому звуку из темноты.",
-    "Прошёл час, за ним второй. Чай в кружках давно остыл, а спор всё не кончался, и у каждого был"
-    " свой единственно верный план.",
-    "Говорили мало и только о деле: кому держать фонарь, кому стоять у двери. Никто не остался в"
-    " стороне, и никто не спал до самого утра.",
-    "Наверху по-прежнему шёл серый снег. Он засыпал дороги, крыши и следы, будто мир хотел поскорее"
-    " забыть всех, кто остался под землёй.",
-    "Они знали друг друга всего несколько недель, а казалось, что целую жизнь. Беда быстро учит"
-    " читать по глазам и понимать с полуслова.",
-)
-FEMALE_QUOTES = {"Простите меня. Я надеялся на лучшее.": "Простите меня. Я надеялась на лучшее."}
 
 
 def _chapter(data: ChapterInput) -> ChapterAnswer:
     people = {c.id: c for c in data.characters}
     living = dict(people)
+    # The bunkers start with different halves, so that the same words come back late.
+    start = len(FILLERS) // 2 if data.chapter == "reserve" else 0
+    is_final = data.chapter == "final"  # one event, so nothing may come twice
+    fillers = iter(FINAL_FILLERS) if is_final else cycle(_rotate(list(FILLERS), start))
     events = []
-    fillers = 0
     for index, event in enumerate(data.events):
         actors = [living[i] for i in event.participants if i in living]
         actor = (actors or _rotate(list(living.values()), index) or [None])[0]
-        lines = _event_lines(event, index, actor, people)
-        while _count_words(lines) + 15 < data.words_per_event:
-            lines.insert(-1, _narrate(FILLERS[fillers % len(FILLERS)]))
-            fillers += 1
+        lines = _event_lines(event, actor, people, data.words_per_event, fillers)
         if event.died:
             living.pop(event.died, None)
         if data.bunker_lost and event is data.events[-1]:
             end = "Никто не спасся." if data.characters_can_die else "Связь с группой оборвалась."
             lines.append(_narrate(f"Свет погас в последний раз. {end}"))
-        events.append(EventStory(event_id=event.id, lines=lines))
+        events.append(
+            EventStory(event_id=event.id, introduction=_introduction(data, index), lines=lines)
+        )
     return ChapterAnswer(
         events=events,
         epilogue=_epilogue(data) if data.write_epilogue else [],
@@ -473,52 +377,111 @@ def _chapter(data: ChapterInput) -> ChapterAnswer:
     )
 
 
-def _count_words(lines: list[StoryLine]) -> int:
-    return sum(len(line.text.split()) for line in lines)
+def _introduction(data: ChapterInput, index: int) -> str:
+    """The description after a sentence or two about what the earlier events have left."""
+    event = data.events[index]
+    before = []
+    if index:
+        previous = data.events[index - 1]
+        known = _known(previous.title)
+        if known and previous.consequence:
+            before.append(known.after_failure)
+        elif known and previous.reward:
+            before.append(known.after_reward)
+        elif known and previous.outcome in ("critical_success", "success"):
+            before.append(known.after_success)
+        if previous.died:
+            before.append(AFTER_DEATH)
+    elif data.chapter == "final":
+        before += [
+            known.after_failure
+            for known in (*MAIN_EVENTS, *RESERVE_EVENTS)
+            if known.consequence in data.consequences
+        ][-1:]
+    words = data.introduction_words - len(" ".join(before).split())
+    return " ".join([*before, _shorten(event.description, words)])
 
 
 def _event_lines(
-    event: StoryEvent, index: int, actor: StoryCharacter | None, people: dict[str, StoryCharacter]
+    event: StoryEvent,
+    actor: StoryCharacter | None,
+    people: dict[str, StoryCharacter],
+    words: int,
+    fillers: Iterator[str],
 ) -> list[StoryLine]:
     if actor is None:
-        return [_narrate("В бункере было тихо. Рассказать об этом дне уже некому.")]
-    story = STORY_LINES[event.outcome][index % 2]
-    quote = QUOTES[event.outcome][index % 2]
-    if actor.gender == "female":
-        quote = FEMALE_QUOTES.get(quote, quote)
-    lines = [_narrate(_inflect(story, actor)), StoryLine(text=quote, role=actor.id)]
+        return [_narrate("В бункере было тихо.")]
+    known = _known(event.title) or UNKNOWN_EVENT
+    is_success = event.outcome in ("critical_success", "success")
+    end = [_narrate(known.success if is_success else known.failure)]
+    if event.outcome == "critical_success" and known.gained and (event.reward or not known.reward):
+        holder = people.get(event.reward_holder or "", actor)
+        end.append(_narrate(_inflect(known.gained, holder)))
     if event.died in people:
-        lines.append(
-            _narrate(_inflect("{Name} погиб{la}, пытаясь спасти остальных.", people[event.died]))
-        )
-    if event.reward:
-        lines.append(_narrate(f"И теперь у них есть кое-что новое: {event.reward}."))
-    return lines
+        text = "{Name} не дожил{a} до утра."
+        end.append(_narrate(_inflect(text, people[event.died])))
+    elif event.outcome == "critical_failure":
+        end.append(_narrate(known.disaster))
+
+    # A short story has only the end. A line of a character needs a scene around it.
+    lines = [_narrate(_inflect(known.action, actor))]
+    if _count_words(lines + end) > words + 10:
+        return end
+    if known.quote:
+        lines.append(StoryLine(text=known.quote, role=actor.id))
+    while _count_words(lines + end) + 15 < words and (filler := next(fillers, "")):
+        lines.append(_narrate(filler))
+    return lines + end
+
+
+# For events that another provider has invented.
+UNKNOWN_EVENT = DemoEvent(
+    title="",
+    topic="",
+    description="",
+    action="{Name} взял{as_} за дело и работал{a} до глубокой ночи.",
+    success="К утру опасность миновала, и в бункере снова стало тихо.",
+    failure="К утру стало только хуже, и часть комнат пришлось запереть.",
+)
+
+
+def _count_words(lines: list[StoryLine]) -> int:
+    return sum(len(line.text.split()) for line in lines)
 
 
 def _epilogue(data: ChapterInput) -> list[StoryLine]:
     if data.chapter != "final":
         return [
-            _narrate("Снег занёс оба входа. Когда-нибудь сюда придут люди и прочтут эти имена.")
+            _narrate(
+                "Снег занёс вход, и к весне от бункера не осталось и следа. Только на стене внутри"
+                " сохранились имена."
+            )
         ]
     if data.events and data.events[-1].outcome in ("critical_success", "success"):
-        text = "За перевалом они впервые за год увидели солнце. Так начался новый город."
-        quote = "Смотрите, трава! Настоящая трава!"
+        texts = (
+            "За перевалом снег уже сошёл. Впервые с начала зимы люди увидели солнце.",
+            "Смотрите, трава! Настоящая трава!",
+            "Через месяц на склоне стоял первый дом, и из трубы шёл дым.",
+        )
     else:
-        text = "Перевал остался за метелью. Люди вернулись в темноту, но не перестали ждать весны."
-        quote = "Мы попробуем ещё раз. Обязательно попробуем."
-    lines = [_narrate(text)]
-    if data.characters:
-        lines.append(StoryLine(text=quote, role=data.characters[0].id))
-    return lines
+        texts = (
+            "Перевал остался за метелью. Люди вернулись под землю, растопили печь и заперли дверь.",
+            "Весной попробуем ещё раз.",
+            "Снег шёл всю ночь и к утру засыпал вход.",
+        )
+    before, quote, after = texts
+    speech = [StoryLine(text=quote, role=c.id) for c in data.characters[:1]]
+    return [_narrate(before), *speech, _narrate(after)]
 
 
 def _summary(data: ChapterInput) -> str:
     place = {"main": "Основной бункер", "reserve": "Резервный бункер", "final": "Финал"}
+    left = [text for e in data.events for text in (e.reward, e.consequence) if text]
     fate = (
         "Бункер потерян, из группы никого не осталось." if data.bunker_lost else "Группа держится."
     )
-    return f"{place[data.chapter]}: пройдено событий {len(data.events)}. {fate}"
+    traces = f" Остались: {', '.join(left)}." if left and not data.bunker_lost else ""
+    return f"{place[data.chapter]}: пройдено событий {len(data.events)}. {fate}{traces}"
 
 
 def _narrate(text: str) -> StoryLine:
