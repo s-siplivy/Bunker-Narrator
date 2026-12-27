@@ -33,7 +33,8 @@ to the base chance and rolls from 1 to 100. An effect of 3 points or less does n
 
 "Настройки" is for admins only:
 
-- LLM service, models and keys, and the cache of recognised photos.
+- LLM service, models and keys, the prices of the models per million tokens, and the cache of
+  recognised photos. The page of a game shows its tokens and what they cost by these prices.
 - Extra instructions for events, assessment and stories. Every stage uses those that are saved when it
   starts, so they also reach a game that is already running.
 - "Ударения": words that the voice stresses wrongly, one per line, with "+" before the stressed vowel
@@ -56,7 +57,8 @@ it. Without internet everything but the MP3 works, and the MP3 can be made later
 
 Word stress comes from four places, the first one wins: the list under "Ударения", "+" in the text
 (the LLM marks words whose stress depends on the meaning), the words that Silero is known to get wrong
-(`app/speech/stress.py`), and Silero itself. So words with two valid stresses do not belong on the list. Some words with several meanings can still be read wrong.
+(`app/speech/stress.py`), and Silero itself. So words with two valid stresses do not belong on the
+list. Some words with several meanings can still be read wrong.
 
 Making an MP3 takes up to about 850 MB of memory for the whole app; afterwards the model is unloaded.
 To measure speed and memory, see "First run on the Raspberry Pi"; locally:
@@ -168,7 +170,8 @@ keys have to be entered again.
    связь".
 4. Play a short game first: a few photos taken with the phone, length "Короткая", and under
    "Настройки игры" 1 or 2 events per bunker. It shows whether the cards are read well, how the voices
-   sound and, on the page of the LLM service, what a game costs.
+   sound and what a game costs: its page shows the tokens and an estimated price. The bill of the
+   LLM service is the exact one.
 
 If something fails, the page says what; the details are in `docker compose logs --tail 100 bunker`.
 

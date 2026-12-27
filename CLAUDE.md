@@ -34,10 +34,10 @@ Imports only go down: `web -> pipeline -> game / llm / speech -> core`.
 | `app/main.py` | FastAPI application factory; starts and stops the worker |
 | `app/reset_password.py` | console command for a forgotten password |
 | `app/web/` | routes, `templates/`, `static/`; `forms.py` reads the session forms |
-| `app/pipeline/` | session state, photos, recognition, generation stages, background worker |
+| `app/pipeline/` | session state, photos, recognition, generation stages, worker, tokens and cost of games |
 | `app/game/` | pure rules: no web, database, LLM or other `app` imports, no I/O |
-| `app/llm/` | providers, schemas, cache; `prompts/` has one file per stage and the `shared_*` parts |
-| `app/speech/` | voices of the characters; later engines, text normalisation, effects, mixing |
+| `app/llm/` | providers, schemas, cache, model prices; `prompts/` has one file per stage and the `shared_*` parts |
+| `app/speech/` | voices, Silero, text normalisation, word stress (`stress.py`), effects, mixing |
 | `app/core/` | config, database, settings store, encryption, users, storage paths |
 
 `game`, `llm` and `speech` do not import each other; `pipeline` connects them.
@@ -77,8 +77,9 @@ Imports only go down: `web -> pipeline -> game / llm / speech -> core`.
 
 - The database is the queue: the worker runs one stage at a time for the sessions with the status
   `recognizing` or `generating` and saves the state after each. Never keep progress only in memory.
-- The web changes a session only in `review` and `failed`. Every save checks the revision, so an
-  outdated tab or a double click can neither overwrite nor start anything.
+- The web changes a session only in `review` and `failed`, and in `done` to voice it again. Every
+  save checks the revision, so an outdated tab or a double click can neither overwrite nor start
+  anything.
 - A stage changes the state only when it has succeeded. A new stage is an entry in `STAGES`.
 - Unexpected errors go to the log; the user sees a short Russian text without details.
 
