@@ -1,0 +1,14 @@
+# Copy to compose.yml, copy .env.example to .env next to it, then: docker compose up -d
+services:
+  bunker:
+    image: ${BUNKER_IMAGE:?set BUNKER_IMAGE in .env}:${BUNKER_TAG:-latest}
+    ports:
+      - "${BUNKER_PORT:-8080}:8000"
+    environment:
+      BUNKER_SECRET_KEY: ${BUNKER_SECRET_KEY:-}
+    volumes:
+      - bunker-data:/data
+    restart: unless-stopped
+
+volumes:
+  bunker-data:

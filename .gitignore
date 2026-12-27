@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+/build/
+/dist/
+
+# Virtual environment and secrets
+.venv/
+.env
+.env.*
+!.env.example
+
+# Local data and files
+/data/
+/samples/
+/PLAN.md
+# The user's own copy of compose.example.yml
+/compose.yml
+
+# Caches
+.pytest_cache/
+.ruff_cache/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.claude/settings.local.json
+Thumbs.db
+.DS_Store
