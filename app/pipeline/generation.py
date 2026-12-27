@@ -48,10 +48,10 @@ from app.pipeline.chapters import (
     Chapter,
     PlayedEvent,
     describe_time,
+    named_modifiers,
     played_chapters,
-    split_modifiers,
 )
-from app.pipeline.lengths import LENGTHS, MIN_EVENT_WORDS, MORE_INTRODUCTION_WORDS
+from app.pipeline.lengths import LENGTHS, MIN_EVENT_WORDS
 from app.pipeline.settings import Instructions
 from app.pipeline.state import SessionState
 from app.pipeline.track import build_track
@@ -305,13 +305,13 @@ def _story_stage(key: str, label: str, applies: Callable[[SessionState], bool]) 
             characters=[_story_character(state, c) for c in chapter.characters],
             inventory=[item.text for item in chapter.inventory],
             consequences=[harm.text for harm in chapter.consequences],
-            events=[_story_event(e) for e in chapter.events],
+            events=[_story_event(e, state.length) for e in chapter.events],
             bunker_lost=chapter.lost,
             characters_can_die=state.settings.characters_can_die,
             earlier_chapters=earlier,
             write_epilogue=chapter is chapters[-1],
             words_per_event=_words_per_event(state, chapters),
-            introduction_words=LENGTHS[state.length].description_words + MORE_INTRODUCTION_WORDS,
+            introduction_words=LENGTHS[state.length].introduction_words,
             wishes=state.wishes,
         )
         state.chapters[key] = stages.write_chapter(
@@ -331,9 +331,9 @@ def _story_character(state: SessionState, character: Character) -> StoryCharacte
     )
 
 
-def _story_event(played: PlayedEvent) -> StoryEvent:
+def _story_event(played: PlayedEvent, length: str) -> StoryEvent:
     result = played.result
-    helps, harms = split_modifiers(result)
+    helps, harms, _ = named_modifiers(result, LENGTHS[length].named_cards)
     story = StoryEvent(
         **dict(_brief(played.event)),
         outcome=result.outcome.value,

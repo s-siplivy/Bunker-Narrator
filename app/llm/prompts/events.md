@@ -16,8 +16,9 @@ $tone
 ## Shelters
 
 - `main_shelter` in the data describes the main bunker.
-- Write `reserve_shelter`: two or three sentences about the reserve bunker. It is clearly worse than
-  the main one, for example smaller, older, damaged or badly supplied, but people can live there.
+- Write `reserve_shelter`: one to three sentences, up to `description_words` words, about the reserve
+  bunker. It is clearly worse than the main one, for example smaller, older, damaged or badly
+  supplied, but people can live there.
 - If `reserve_event_count` is 0, there is no reserve group: return an empty `reserve_shelter` and an
   empty `reserve_events`.
 

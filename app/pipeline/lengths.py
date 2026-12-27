@@ -1,7 +1,8 @@
 """How long the finished track should be.
 
-Measured with real speech: a word takes 0.43 seconds. Titles, chances, rolls, effects and pauses of
-an event take about 25 seconds whatever its story is, so the story gets what is left.
+Measured with real speech and the default rules: a word of the story takes 0.43 seconds.
+The rest of an event (title, chance, cards, roll, effects, pauses) takes about 25 seconds in a brief
+track, 33 in a normal one and 45 in a detailed one, so the story gets what is left.
 """
 
 from dataclasses import dataclass
@@ -15,14 +16,17 @@ class Length:
     story_words: int  # of the whole game; the epilogue comes on top
     max_event_words: int
     description_words: int
+    introduction_words: int  # the description plus what has happened before
+    named_cards: int  # told by name for one event; the rest is told as a sum
+    tells_range: bool = True  # "Нужно выбросить от одного до ..."; it only repeats the chance
+    # Short pauses, no numbers of events, and the transition sound only between the chapters.
+    is_terse: bool = False
 
 
-MIN_EVENT_WORDS = 15
-# The spoken introduction is the description plus what has happened before.
-MORE_INTRODUCTION_WORDS = 12
+MIN_EVENT_WORDS = 12
 LENGTHS = {
-    "brief": Length("Короткая, до 8 минут", 165, 40, 12),
-    "normal": Length("Обычная, 8–10 минут", 360, 70, 25),
-    "detailed": Length("Подробная, 12–15 минут", 1000, 150, 45),
+    "brief": Length("Короткая, 4–7 минут", 130, 25, 10, 14, 2, tells_range=False, is_terse=True),
+    "normal": Length("Обычная, 7–10 минут", 205, 60, 16, 24, 3, tells_range=False),
+    "detailed": Length("Подробная, около 15 минут", 600, 150, 32, 40, 8),
 }
 DEFAULT_LENGTH = "normal"

@@ -22,6 +22,7 @@ from app.game.models import (
 )
 from app.game.settings import GameSettings
 from app.llm.schemas import ChapterAnswer, EventStory, StoryLine
+from app.pipeline.lengths import LENGTHS
 from app.pipeline.state import SessionState
 from app.pipeline.track import build_track
 from app.speech.effects import Effect
@@ -122,7 +123,7 @@ def spoken(state: SessionState) -> str:
 
 
 def test_whole_game_in_order() -> None:
-    state = game(bunker(event(), event(roll=1)), bunker(event()), check())
+    state = game(bunker(event(), event(roll=1)), bunker(event()), check(), length="detailed")
     turn = ["system: Успех.", "*success", "doctor: Я", "narrator: Было."]
     chance = "system: Шанс успеха: шестьдесят процентов. Нужно выбросить от одного до шестидесяти."
 
@@ -229,8 +230,7 @@ def test_success_changes_nothing_and_the_last_death_ends_the_bunker() -> None:
         ({"chance": 100}, "сто процентов. Успех обеспечен."),
         (
             {"base_chance": 80, "modifiers_total": 35, "chance": 95},
-            "Вместе карты дают предел: плюс тридцать пять. Выше шанс быть не может."
-            " Нужно выбросить от одного до девяноста пяти.",
+            "Все карты вместе дают предел: плюс тридцать пять. Выше шанс быть не может.",
         ),
         ({"base_chance": 20, "modifiers_total": -35, "chance": 5}, "Ниже шанс быть не может."),
     ],
@@ -239,22 +239,65 @@ def test_chance(values: dict[str, int], expected: str) -> None:
     assert expected in spoken(game(bunker(event(**values))))
 
 
-def test_all_reasons_are_told_strongest_first() -> None:
-    modifiers = [
-        Modifier(source_id=str(value), value=value, reason=f"карта {abs(value)}.")
-        for value in (4, -8, 15, -20, 6)
+def modifiers(*values: int) -> list[Modifier]:
+    return [
+        Modifier(source_id=str(number), value=value, reason=f"карта {abs(value)}.")
+        for number, value in enumerate(values)
     ]
-    text = spoken(game(bunker(event(modifiers=modifiers, modifiers_total=-3, chance=57))))
-    assert (
-        "Что помогает: карта 15, плюс пятнадцать; карта 6, плюс шесть; карта 4, плюс четыре."
-        " Что мешает: карта 20, минус двадцать; карта 8, минус восемь. Нужно"
-    ) in text
 
 
-def test_capped_cards_are_explained() -> None:
-    modifiers = [Modifier(source_id=str(i), value=-20, reason="Карта") for i in range(2)]
-    text = spoken(game(bunker(event(modifiers=modifiers, modifiers_total=-35, chance=25))))
-    assert "; Карта, минус двадцать. Вместе карты дают предел: минус тридцать пять. Нужно" in text
+@pytest.mark.parametrize(
+    ("length", "values", "expected"),
+    [
+        (
+            "detailed",
+            (4, -8, 15, -20, 6),
+            "Что помогает: карта 15, плюс пятнадцать; карта 6, плюс шесть; карта 4, плюс четыре."
+            " Что мешает: карта 20, минус двадцать; карта 8, минус восемь. Нужно",
+        ),
+        (
+            "normal",
+            (4, -8, 15, -20, 6),
+            "Карта 15: плюс пятнадцать. Что мешает: карта 20, минус двадцать; карта 8, минус"
+            " восемь. Остальные карты вместе: плюс десять.",
+        ),
+        # The strongest on both sides, even if others are stronger.
+        (
+            "brief",
+            (4, -20, -9, -8),
+            "Карта 4: плюс четыре. Карта 20: минус двадцать. Остальные карты вместе: минус"
+            " семнадцать.",
+        ),
+        ("brief", (9, 7, -8, 8), "Остальные карты вместе: плюс пятнадцать."),
+        ("brief", (9, 8, 7, 5, -5, -7), "Карта 9: плюс девять. Карта 7: минус семь."),
+        ("normal", (9, 8, -7, 5, -5), "Остальные карты вместе ничего не меняют."),
+        # One card is not worth a sum.
+        ("brief", (9, 7, 5), "Что помогает: карта 9, плюс девять; карта 7, плюс семь; карта 5,"),
+    ],
+)
+def test_the_strongest_cards_are_named(length: str, values: tuple, expected: str) -> None:
+    result = event(modifiers=modifiers(*values), modifiers_total=sum(values))
+    text = spoken(game(bunker(result), length=length))
+    assert expected in text
+    assert "предел" not in text
+
+
+@pytest.mark.parametrize("length", LENGTHS)
+def test_capped_cards_are_explained(length: str) -> None:
+    result = event(modifiers=modifiers(-20, -20, -10, -8), modifiers_total=-45, chance=5)
+    text = spoken(game(bunker(result), length=length))
+    assert "Все карты вместе дают предел: минус сорок пять." in text
+    assert ("Нужно выбросить" in text) == (length == "detailed")
+
+
+def test_brief_track_has_fewer_fixed_parts() -> None:
+    results = [event(), event()]
+    state = game(bunker(*results), length="brief")
+    lines = heard(state)
+    assert lines[0].endswith("Успех, если число не больше шанса.")
+    assert "system: Вторая неделя в бункере. Беда 2." in lines
+    assert lines.count("*transition") == 2  # before the bunker and before the epilogue
+    assert lines.count("*dice") == 2 and lines.count("system: Выпало сорок два.") == 2
 
 
 @pytest.mark.parametrize(
@@ -262,8 +305,11 @@ def test_capped_cards_are_explained() -> None:
     [
         ({}, "От одного до пяти: критический успех. От девяноста шести до ста: критический"),
         ({"critical_success_max": 1, "critical_failure_min": 100}, "Единица: крит"),
-        ({"critical_success_max": 0, "critical_failure_min": 100}, "ста. Сто: критический провал."),
-        ({"critical_success_max": 0, "critical_failure_min": 101}, "от одного до ста."),
+        (
+            {"critical_success_max": 0, "critical_failure_min": 100},
+            "шанса. Сто: критический провал.",
+        ),
+        ({"critical_success_max": 0, "critical_failure_min": 101}, "не больше шанса."),
     ],
 )
 def test_critical_ranges(settings: dict[str, int], expected: str) -> None:

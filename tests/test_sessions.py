@@ -25,6 +25,8 @@ from app.llm.schemas import (
     TeamAnswer,
 )
 from app.main import create_app
+from app.pipeline.chapters import named_modifiers
+from app.pipeline.lengths import LENGTHS
 from app.pipeline.state import SessionState
 from app.pipeline.worker import Worker
 from app.speech.errors import SpeechError
@@ -119,7 +121,9 @@ def test_writer_gets_the_reasons_that_are_heard(
 
     result = stored()[1].simulation.main.events[0]
     reasons = {r.text: r.effect for r in sent[0].events[0].reasons}
-    assert reasons == {m.reason: "helps" if m.value > 0 else "harms" for m in result.modifiers}
+    helps, harms, rest = named_modifiers(result, LENGTHS["brief"].named_cards)
+    assert rest  # the listeners do not hear them by name
+    assert reasons == {m.reason: "helps" for m in helps} | {m.reason: "harms" for m in harms}
     assert not sent[0].characters_can_die
 
 

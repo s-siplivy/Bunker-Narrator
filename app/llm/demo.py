@@ -211,9 +211,10 @@ def _events(data: EventsInput) -> EventsAnswer:
     count = max(data.main_event_count, data.reserve_event_count)
     return EventsAnswer(
         main_events=_take(MAIN_EVENTS, MAIN_TIMES, data.main_event_count, data.description_words),
-        reserve_shelter=(
+        reserve_shelter=_shorten(
             "Резервный бункер оказался старым подвалом под разрушенным заводом. Здесь тесно, сыро"
-            " и холодно, а припасов хватит на пару месяцев."
+            " и холодно, а припасов хватит на пару месяцев.",
+            data.description_words,
         )
         if data.reserve_event_count
         else "",
@@ -380,6 +381,8 @@ def _chapter(data: ChapterInput) -> ChapterAnswer:
 def _introduction(data: ChapterInput, index: int) -> str:
     """The description after a sentence or two about what the earlier events have left."""
     event = data.events[index]
+    # A success has changed nothing, so a short introduction leaves it out.
+    is_short = data.introduction_words < 20
     before = []
     if index:
         previous = data.events[index - 1]
@@ -388,7 +391,7 @@ def _introduction(data: ChapterInput, index: int) -> str:
             before.append(known.after_failure)
         elif known and previous.reward:
             before.append(known.after_reward)
-        elif known and previous.outcome in ("critical_success", "success"):
+        elif known and previous.outcome in ("critical_success", "success") and not is_short:
             before.append(known.after_success)
         if previous.died:
             before.append(AFTER_DEATH)
@@ -413,7 +416,7 @@ def _event_lines(
         return [_narrate("В бункере было тихо.")]
     known = _known(event.title) or UNKNOWN_EVENT
     is_success = event.outcome in ("critical_success", "success")
-    end = [_narrate(known.success if is_success else known.failure)]
+    end = [_narrate(_shorten(known.success if is_success else known.failure, words + 2))]
     if event.outcome == "critical_success" and known.gained and (event.reward or not known.reward):
         holder = people.get(event.reward_holder or "", actor)
         end.append(_narrate(_inflect(known.gained, holder)))
@@ -425,11 +428,11 @@ def _event_lines(
 
     # A short story has only the end. A line of a character needs a scene around it.
     lines = [_narrate(_inflect(known.action, actor))]
-    if _count_words(lines + end) > words + 10:
+    if _count_words(lines + end) > words * 1.4:
         return end
     if known.quote:
         lines.append(StoryLine(text=known.quote, role=actor.id))
-    while _count_words(lines + end) + 15 < words and (filler := next(fillers, "")):
+    while _count_words(lines + end) + 8 < words and (filler := next(fillers, "")):
         lines.append(_narrate(filler))
     return lines + end
 

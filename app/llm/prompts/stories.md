@@ -43,7 +43,7 @@ $tone
   ending brighter or darker still.
 - Never contradict a card or an earlier event. Cards can colour the story, but they do not change
   the results.
-- `reasons` of an event are all the cards, things and earlier damage that changed its chance: each
+- `reasons` of an event are the cards, things and earlier damage that changed its chance most: each
   one "helps" or "harms", the strongest first. The listeners hear them just before the roll. The
   story must not contradict them: what helps is no hindrance, and what harms is no help. A helping
   card can still be not enough. You need not mention all of them.

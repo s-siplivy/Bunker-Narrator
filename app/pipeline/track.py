@@ -14,9 +14,10 @@ from app.pipeline.chapters import (
     PlayedEvent,
     describe_end,
     describe_time,
+    named_modifiers,
     played_chapters,
-    split_modifiers,
 )
+from app.pipeline.lengths import LENGTHS, Length
 from app.pipeline.state import SessionState
 from app.speech.effects import Effect
 from app.speech.numbers import PERCENT, cardinal, counted, ordinal, plural
@@ -32,13 +33,15 @@ OUTCOMES = {
 }
 
 SHORT, NORMAL, LONG = Pause(0.3), Pause(0.45), Pause(0.7)
+TERSE_PAUSES = 0.5  # of the usual length
 
 
 def build_track(state: SessionState) -> list[Item]:
     """Put the whole game into the order in which it is heard. The stories must be written."""
     names = {c.id: c.name for team in (state.main, state.reserve) for c in team.characters}
     chapters = played_chapters(state)
-    items = [SHORT, *_system(_rules(state.settings))]
+    is_terse = LENGTHS[state.length].is_terse
+    items = [SHORT, *_system(_rules(state.settings, is_terse))]
     for chapter in chapters:
         items += [LONG, Effect.TRANSITION, SHORT]
         if chapter.key in BUNKERS:
@@ -48,8 +51,8 @@ def build_track(state: SessionState) -> list[Item]:
             items += _narrator(chapter.shelter)
         for number, played in enumerate(chapter.events, 1):
             if number > 1:
-                items += [LONG, Effect.TRANSITION, SHORT]
-            items += _system(_heading(chapter, number, played))
+                items += [LONG] if is_terse else [LONG, Effect.TRANSITION, SHORT]
+            items += _system(_heading(chapter, None if is_terse else number, played))
             items += _event(state, played, names)
         items += _ending(chapter, state.settings.characters_can_die)
     if not any(chapter.key == "final" for chapter in chapters):
@@ -58,16 +61,19 @@ def build_track(state: SessionState) -> list[Item]:
         if chapter.epilogue:
             items += [LONG, Effect.TRANSITION, SHORT, *_system("Эпилог.")]
             items += _story(state, chapter.epilogue)
-    return [*items, LONG]
+    items.append(LONG)
+    if not is_terse:
+        return items
+    return [Pause(i.seconds * TERSE_PAUSES) if isinstance(i, Pause) else i for i in items]
 
 
-def _heading(chapter: Chapter, number: int, played: PlayedEvent) -> str:
+def _heading(chapter: Chapter, number: int | None, played: PlayedEvent) -> str:
     time = describe_time(played.event.time)
     if chapter.key == "final":
         parts = ["Финал", time.capitalize(), played.event.title]
     else:
         when = f"{time.capitalize()} в бункере" if time else ""
-        parts = [f"Событие {ordinal(number, 'е')}", when, played.event.title]
+        parts = [f"Событие {ordinal(number, 'е')}" if number else "", when, played.event.title]
     return " ".join(f"{part}." for part in parts if part)
 
 
@@ -75,7 +81,7 @@ def _event(state: SessionState, played: PlayedEvent, names: dict[str, str]) -> I
     result = played.result
     meaning, effect = OUTCOMES[result.outcome]
     yield from _narrator(played.introduction)
-    yield from _system(_chance(result, state.settings))
+    yield from _system(_chance(result, state.settings, LENGTHS[state.length]))
     yield Effect.DICE
     yield NORMAL
     yield from _system(
@@ -88,9 +94,13 @@ def _event(state: SessionState, played: PlayedEvent, names: dict[str, str]) -> I
     yield from _system(_changes(result, names))
 
 
-def _rules(settings: GameSettings) -> str:
+def _rules(settings: GameSettings, is_terse: bool) -> str:
     """Explain the roll; critical results only as far as they are switched on."""
-    text = "Судьбу каждого события решает бросок от одного до ста."
+    text = (
+        "Судьбу каждого события решает бросок от одного до ста. Успех, если число не больше шанса."
+    )
+    if is_terse:  # a critical result says itself what it is
+        return text
     if settings.critical_success_max >= 1:
         text += f" {_range(1, settings.critical_success_max)}: критический успех."
     if settings.critical_failure_min <= 100:
@@ -104,17 +114,18 @@ def _range(low: int, high: int) -> str:
     return f"От {cardinal(low, genitive=True)} до {cardinal(high, genitive=True)}"
 
 
-def _chance(result: CheckResult, settings: GameSettings) -> str:
+def _chance(result: CheckResult, settings: GameSettings, length: Length) -> str:
     """Tell the chance, everything that changed it, and what has to be rolled."""
     sentences = [f"Шанс успеха: {counted(result.chance, PERCENT)}."]
-    helps, harms = split_modifiers(result)
-    if helps:
-        sentences.append(f"Что помогает: {_reasons(helps)}.")
-    if harms:
-        sentences.append(f"Что мешает: {_reasons(harms)}.")
+    helps, harms, rest = named_modifiers(result, length.named_cards)
+    sentences += _reasons("Что помогает", helps) + _reasons("Что мешает", harms)
+    if rest:
+        total = sum(modifier.value for modifier in rest)
+        what = _signed(total) if total else "ничего не меняют"
+        sentences.append(f"Остальные карты вместе{':' if total else ''} {what}.")
     # Limits are told, otherwise the reasons would not add up to the chance.
     if sum(modifier.value for modifier in result.modifiers) != result.modifiers_total:
-        sentences.append(f"Вместе карты дают предел: {_signed(result.modifiers_total)}.")
+        sentences.append(f"Все карты вместе дают предел: {_signed(result.modifiers_total)}.")
     computed = result.base_chance + result.modifiers_total
     if computed > settings.highest_chance:
         sentences.append("Выше шанс быть не может.")
@@ -128,13 +139,18 @@ def _chance(result: CheckResult, settings: GameSettings) -> str:
         sentences.append("Успех обеспечен.")
     elif result.chance == 1:
         sentences.append("Нужно выбросить единицу.")
-    else:
+    elif length.tells_range:
         sentences.append(f"Нужно выбросить {_range(1, result.chance).lower()}.")
     return " ".join(sentences)
 
 
-def _reasons(modifiers: list[Modifier]) -> str:
-    return "; ".join(f"{m.reason.strip().rstrip('.,:;!')}, {_signed(m.value)}" for m in modifiers)
+def _reasons(title: str, modifiers: list[Modifier]) -> list[str]:
+    """One sentence for all of one side. A single card needs no title: its sign says enough."""
+    texts = [m.reason.strip().rstrip(".,:;!") for m in modifiers]
+    if len(texts) == 1:
+        return [f"{texts[0][:1].upper()}{texts[0][1:]}: {_signed(modifiers[0].value)}."]
+    told = [f"{text}, {_signed(m.value)}" for text, m in zip(texts, modifiers, strict=True)]
+    return [f"{title}: {'; '.join(told)}."] if told else []
 
 
 def _signed(value: int) -> str:
