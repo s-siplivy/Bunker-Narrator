@@ -237,3 +237,13 @@ docker compose up -d
 ```
 
 `docker compose down` keeps the data; `docker compose down -v` deletes it.
+
+## Licence
+
+[Apache License 2.0](LICENSE). You may use, change and share the code, also commercially, as long as
+you keep the licence and the [NOTICE](NOTICE) file, which names the original source, and mark the files
+you changed.
+
+Libraries, tools and the voice model keep their own licences, see
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Two of them matter if you pass the app on: the voice
+model is for non-commercial use only, and a built Docker image contains GPL and LGPL libraries.

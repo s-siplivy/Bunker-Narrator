@@ -7,6 +7,8 @@ name = "bunker-manager"
 version = "0.1.0"
 description = "Web app that plays out the ending of the card game Bunker."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"]
 requires-python = ">=3.13"
 dependencies = [
     "anthropic>=2.25.0",

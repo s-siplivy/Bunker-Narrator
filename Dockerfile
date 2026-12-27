@@ -30,6 +30,7 @@ RUN useradd --system --uid 10001 bunker \
     && mkdir /data \
     && chown bunker /data
 
+COPY LICENSE NOTICE THIRD_PARTY_LICENSES.md ./
 COPY app/ app/
 RUN python -m compileall -q app
 
