@@ -1,5 +1,6 @@
 """Shared fixtures."""
 
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,6 +24,23 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("BUNKER_SECRET_KEY", raising=False)
     monkeypatch.setattr(security, "SCRYPT_N", 16)  # hashing is slow on purpose
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_disk_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Do not wait for the disk after every transaction: that took half of the time of all tests.
+
+    Only a power cut could tell the difference. Transactions, locks and what a new process finds
+    after a crash of the app stay the same.
+    """
+    connect = sqlite3.connect
+
+    def connect_without_sync(*args, **options) -> sqlite3.Connection:
+        conn = connect(*args, **options)
+        conn.execute("PRAGMA synchronous = OFF")
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", connect_without_sync)
 
 
 def hum(text: str, voice: Voice) -> np.ndarray:

@@ -8,6 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /srv
 
+# The base image comes without compiled modules, and nothing is compiled at run time (see above), so
+# every start of Python, also that of each health check, would compile the standard library again.
+RUN python -m compileall -q -x site-packages "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+
 # Dependencies first, so a code change does not reinstall them.
 COPY pyproject.toml .
 # PyPI has torch for Linux only with CUDA, which is several gigabytes, so torch comes from its own
@@ -27,6 +31,7 @@ RUN useradd --system --uid 10001 bunker \
     && chown bunker /data
 
 COPY app/ app/
+RUN python -m compileall -q app
 
 USER bunker
 VOLUME ["/data"]

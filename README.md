@@ -60,7 +60,8 @@ Word stress comes from four places, the first one wins: the list under "Удар
 (`app/speech/stress.py`), and Silero itself. So words with two valid stresses do not belong on the
 list. Some words with several meanings can still be read wrong.
 
-Making an MP3 takes up to about 850 MB of memory for the whole app; afterwards the model is unloaded.
+Making an MP3 takes up to about 900 MB of memory for the whole app. Afterwards the model is
+unloaded, and about 470 MB stay in use until the next restart.
 To measure speed and memory, see "First run on the Raspberry Pi"; locally:
 `.venv\Scripts\python -m app.benchmark_speech`.
 

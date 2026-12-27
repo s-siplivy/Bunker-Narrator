@@ -1,5 +1,8 @@
 """The background worker: one thread that runs the next stage of the next session.
 
+Requests to the LLM that do not depend on each other run at the same time, in threads that only ask:
+the state is changed and saved here.
+
 The database is the queue. A session with a working status is picked up again after a restart, and
 nothing else has to be recovered.
 """
@@ -8,9 +11,12 @@ import logging
 import shutil
 import sqlite3
 import threading
+from collections.abc import Iterator
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from random import Random, SystemRandom
+from typing import Any
 
 from app.core import db
 from app.core.config import Config
@@ -29,17 +35,19 @@ from app.core.settings import load_settings
 from app.llm.errors import LlmError
 from app.llm.prices import find_price
 from app.llm.provider import Provider, Usage
+from app.llm.schemas import ScenarioAnswer, TeamAnswer
 from app.llm.settings import SECTION, LlmSettings, create_provider
-from app.pipeline.generation import AUDIO_STAGE, RECORDINGS, Tools, next_stage
+from app.pipeline.generation import AUDIO_STAGE, RECORDINGS, Stage, Tools, next_stage, next_stages
 from app.pipeline.photos import directory_lock
-from app.pipeline.recognition import next_zone, recognize_zone
+from app.pipeline.recognition import finish_zone, pending_zones, read_zone, store_answer
 from app.pipeline.settings import (
     INSTRUCTIONS_SECTION,
     STRESS_SECTION,
     Instructions,
     StressSettings,
 )
-from app.pipeline.state import SessionState, load_state
+from app.pipeline.state import SessionState, Zone, load_state
+from app.pipeline.together import run_together
 from app.pipeline.usage import save_usage
 from app.speech.errors import SpeechError
 
@@ -58,7 +66,7 @@ INTERRUPTED = "Приложение несколько раз остановил
 
 
 class Worker:
-    """Runs the stages of all sessions, one at a time."""
+    """Runs the stages of all sessions, one session at a time."""
 
     def __init__(self, config: Config, secret: bytes, rng: Random | None = None) -> None:
         self._config = config
@@ -178,38 +186,58 @@ class Worker:
         except ValueError:
             # Otherwise the worker would meet the same broken session again and again.
             logger.exception("session %s has an unreadable state", session.id)
-            status, saved = Status.FAILED, session.state
-        else:
-            run = self._recognize if session.status == Status.RECOGNIZING else self._generate
-            status, state = run(session, state)
-            saved = state.model_dump_json()
-        with db.connect(self._config.db_path) as conn:
-            save_session(conn, session, status, saved)
+            with db.connect(self._config.db_path) as conn:
+                save_session(conn, session, Status.FAILED, session.state)
+            return True
+        run = self._recognize if session.status == Status.RECOGNIZING else self._generate
+        for status, changed in run(session, state):
+            with db.connect(self._config.db_path) as conn:
+                # Not saved when the session was deleted; the requests on their way still end first.
+                if save_session(conn, session, status, changed.model_dump_json()):
+                    session = replace(session, revision=session.revision + 1)
         return True
 
-    def _recognize(self, session: Session, state: SessionState) -> tuple[Status, SessionState]:
-        """Recognise one zone. A failure belongs to the zone: the user can still fill it in."""
-        zone = next_zone(state)
-        if zone:
-            try:
-                _check_attempts(session)
-                recognize_zone(
-                    state,
-                    zone,
-                    self._provider(session, f"recognition_{zone}"),
-                    self._config.db_path,
-                    self._config.session_dir(session.id),
-                )
-            except Exception as error:
-                state = load_state(session)  # without half-made changes
-                photos = state.photos[zone]
-                photos.error = _explain(error, session, zone)
-                photos.pending = photos.refresh = False
-        return (Status.RECOGNIZING if next_zone(state) else Status.REVIEW), state
+    def _recognize(
+        self, session: Session, state: SessionState
+    ) -> Iterator[tuple[Status, SessionState]]:
+        """Recognise the waiting zones at the same time and yield the state after each of them.
 
-    def _generate(self, session: Session, state: SessionState) -> tuple[Status, SessionState]:
-        stage = next_stage(state)
-        if stage:
+        A failure belongs to the zone: the user can still fill it in.
+        """
+        zones = pending_zones(state)
+        if session.attempts:  # after a crash one by one, to give up only the zone that causes it
+            zones = zones[:1]
+        before = state.model_copy(deep=True)  # for the threads: the state itself changes meanwhile
+
+        def read(zone: Zone) -> ScenarioAnswer | TeamAnswer:
+            _check_attempts(session)
+            return read_zone(
+                before,
+                zone,
+                self._provider(session, f"recognition_{zone}"),
+                self._config.db_path,
+                self._config.session_dir(session.id),
+            )
+
+        for zone, answer in run_together({zone: partial(read, zone) for zone in zones}):
+            try:
+                if isinstance(answer, Exception):
+                    raise answer
+                store_answer(state, zone, answer)
+            except Exception as error:
+                finish_zone(state, zone, _explain(error, session, zone))
+            yield (Status.RECOGNIZING if pending_zones(state) else Status.REVIEW), state
+
+    def _generate(
+        self, session: Session, state: SessionState
+    ) -> Iterator[tuple[Status, SessionState]]:
+        """Run the next stage, or the next ones at the same time, and yield the state."""
+        stages = next_stages(state)
+        if len(stages) > 1 and not session.attempts:  # after a crash one by one, as above
+            yield from self._generate_together(session, state, stages)
+            return
+        if stages:
+            stage = stages[0]
             try:
                 _check_attempts(session)
                 stage.run(state, self._tools(session, stage.name))
@@ -219,12 +247,37 @@ class Worker:
                 state = load_state(session)  # without half-made changes
                 state.error = _explain(error, session, stage.name)
                 if stage.name != AUDIO_STAGE or not state.audio_file:
-                    return Status.FAILED, state
+                    yield Status.FAILED, state
+                    return
                 # Only a new recording failed: the game is as complete as before.
             finally:
                 self._progress = (0, "")
             state.completed.append(stage.name)
-        return (Status.GENERATING if next_stage(state) else Status.DONE), state
+        yield (Status.GENERATING if next_stage(state) else Status.DONE), state
+
+    def _generate_together(
+        self, session: Session, state: SessionState, stages: list[Stage]
+    ) -> Iterator[tuple[Status, SessionState]]:
+        """Run stages at the same time. What succeeds is kept, whatever happens to the others."""
+
+        def run(stage: Stage, own: SessionState) -> Any:
+            stage.run(own, self._tools(session, stage.name))
+            return getattr(own, stage.result)
+
+        tasks = {s.name: partial(run, s, state.model_copy(deep=True)) for s in stages}
+        fields = {s.name: s.result for s in stages}
+        errors = {}
+        for name, result in run_together(tasks):
+            if isinstance(result, Exception):
+                errors[name] = _explain(result, session, name)
+                continue
+            setattr(state, fields[name], result)
+            state.completed.append(name)
+            yield Status.GENERATING, state
+        if errors:
+            # Of the stage that the page names: the first one that is not finished.
+            state.error = next(errors[stage.name] for stage in stages if stage.name in errors)
+            yield Status.FAILED, state
 
     def _tools(self, session: Session, stage: str) -> Tools:
         def report(text: str) -> None:
