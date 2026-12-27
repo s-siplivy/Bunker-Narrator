@@ -42,6 +42,13 @@ def stored(session_id: int = 1) -> tuple[Status, SessionState]:
     return Status(row["status"]), SessionState.model_validate_json(row["state"])
 
 
+def audio_path(session_id: int = 1) -> str:
+    """Address of the current recording."""
+    name = stored(session_id)[1].audio_file
+    assert name
+    return f"/sessions/{session_id}/{name}"
+
+
 def start(client: TestClient, form: dict[str, str] | None = None, **zones: int) -> str:
     """Create a session, let the photos be recognised and return the review page."""
     page = client.post(

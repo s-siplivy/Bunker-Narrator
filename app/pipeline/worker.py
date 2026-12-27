@@ -7,6 +7,7 @@ nothing else has to be recovered.
 import logging
 import shutil
 import threading
+from pathlib import Path
 from random import Random, SystemRandom
 
 from app.core import db
@@ -16,6 +17,7 @@ from app.core.sessions import (
     Status,
     delete_unfinished_uploads,
     deleted_sessions,
+    find_state,
     forget_session,
     reset_attempts,
     save_session,
@@ -25,7 +27,7 @@ from app.core.settings import load_settings
 from app.llm.errors import LlmError
 from app.llm.provider import Provider
 from app.llm.settings import SECTION, LlmSettings, create_provider
-from app.pipeline.generation import Tools, next_stage
+from app.pipeline.generation import AUDIO_STAGE, RECORDINGS, Tools, next_stage
 from app.pipeline.photos import directory_lock
 from app.pipeline.recognition import next_zone, recognize_zone
 from app.pipeline.settings import (
@@ -61,7 +63,7 @@ class Worker:
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
-        self._files_in_use = False  # some files of deleted sessions are still there
+        self._files_in_use = False  # some files that nobody needs are still there
         self._progress = (0, "")  # session id and how far its stage is
 
     def start(self) -> None:
@@ -134,8 +136,35 @@ class Worker:
             with db.connect(self._config.db_path) as conn:
                 forget_session(conn, session_id)
 
+    def _remove_old_recordings(self) -> None:
+        """Delete the recordings that a newer one has replaced, or that a crash left behind.
+
+        Only this thread makes recordings, so none of them is still on its way to the state.
+        """
+        by_directory: dict[Path, list[Path]] = {}
+        for path in self._config.sessions_dir.glob(f"*/{RECORDINGS}"):
+            by_directory.setdefault(path.parent, []).append(path)
+        for directory, recordings in by_directory.items():
+            if len(recordings) == 1:
+                continue
+            with db.connect(self._config.db_path) as conn:
+                saved = find_state(conn, int(directory.name))
+            if saved is None:
+                continue  # deleted: _remove_deleted takes the whole directory
+            try:
+                current = SessionState.model_validate_json(saved).audio_file
+            except ValueError:
+                continue  # unreadable; better too many files than a lost one
+            for path in recordings:
+                if path.name != current:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:  # Windows, while it is being played
+                        self._files_in_use = True
+
     def _run_one(self) -> bool:
         self._remove_deleted()
+        self._remove_old_recordings()
         with db.connect(self._config.db_path) as conn:
             session = take_next(conn)
         if session is None:
@@ -185,7 +214,9 @@ class Worker:
             except Exception as error:
                 state = load_state(session)  # without half-made changes
                 state.error = _explain(error, session, stage.name)
-                return Status.FAILED, state
+                if stage.name != AUDIO_STAGE or not state.audio_file:
+                    return Status.FAILED, state
+                # Only a new recording failed: the game is as complete as before.
             finally:
                 self._progress = (0, "")
             state.completed.append(stage.name)

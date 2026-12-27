@@ -32,7 +32,7 @@ from app.pipeline.worker import Worker
 from app.speech.errors import SpeechError
 from app.web.sessions import _add_photos
 from tests.conftest import hum
-from tests.games import PASSWORD, files, review_form, send, start, stored, work
+from tests.games import PASSWORD, audio_path, files, review_form, send, start, stored, work
 
 
 @pytest.fixture
@@ -82,7 +82,9 @@ def test_full_game(client: TestClient, data_dir, reserve: int) -> None:
     assert "Готова" in client.get("/").text
     # The photos and the MP3, nothing temporary.
     names = {name for zone in state.photos.values() for name in zone.files}
-    assert {path.name for path in (data_dir / "sessions" / "1").iterdir()} == names | {"story.mp3"}
+    assert {path.name for path in (data_dir / "sessions" / "1").iterdir()} == names | {
+        state.audio_file
+    }
 
 
 def test_lost_game_has_an_epilogue_and_no_final(client: TestClient) -> None:
@@ -222,18 +224,16 @@ def test_unknown_gender_follows_the_voice(
 
 def test_player_gets_the_mp3_in_ranges(client: TestClient) -> None:
     send(client, review_form(start(client)), "confirm")
-    assert client.get("/sessions/1/story.mp3").status_code == 404
+    assert client.get("/sessions/1/.mp3").status_code == 404
     work(client)
 
-    assert (
-        '<audio controls preload="metadata" src="/sessions/1/story.mp3">'
-        in client.get("/sessions/1").text
-    )
-    whole = client.get("/sessions/1/story.mp3")
+    path = audio_path()
+    assert f'<audio controls preload="metadata" src="{path}">' in client.get("/sessions/1").text
+    whole = client.get(path)
     assert whole.headers["content-type"] == "audio/mpeg"
     assert whole.headers["accept-ranges"] == "bytes"
     assert soundfile.info(BytesIO(whole.content)).duration > 60
-    part = client.get("/sessions/1/story.mp3", headers={"Range": "bytes=1000-1999"})
+    part = client.get(path, headers={"Range": "bytes=1000-1999"})
     assert part.status_code == 206 and part.content == whole.content[1000:2000]
 
 
@@ -669,7 +669,7 @@ def test_users_see_only_their_own_sessions(client: TestClient) -> None:
     photo = f"/sessions/1/photos/{stored()[1].photos['main'].files[0]}"
     send(client, review_form(html), "confirm")
     work(client)
-    audio = "/sessions/1/story.mp3"
+    audio = audio_path()
     assert client.get(audio).status_code == 200
     with db.connect(load_config().db_path) as conn:
         conn.execute(

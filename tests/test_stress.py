@@ -1,5 +1,6 @@
 """Word stress: marks in the text, the built-in words and the list of the admin."""
 
+import sys
 from random import Random
 
 import pytest
@@ -11,11 +12,12 @@ from app.llm.demo import DemoProvider
 from app.pipeline.generation import AUDIO_STAGE, next_stage, voice_again
 from app.pipeline.state import SessionState
 from app.pipeline.worker import Worker
+from app.speech.errors import SpeechError
 from app.speech.recording import Line
 from app.speech.stress import read_words
 from app.speech.text import prepare
 from app.web.templating import strip_stress
-from tests.games import PASSWORD, files, review_form, send, start, stored, work
+from tests.games import PASSWORD, audio_path, files, review_form, send, start, stored, work
 
 
 @pytest.fixture
@@ -34,10 +36,23 @@ def admin(client: TestClient) -> TestClient:
         ("Все молчат, мешает лень.", "вс+е молчат, мешает л+ень."),
         ("Всё в основном бункере", "всё в основн+ом бункере"),
         ("Трёхлетняя, трёхсотый, трёх", "трёх-летняя, трёх-сотый, трёх"),
-        # A plural opens a sentence, a genitive does not
+        ("Переносная рация, в переносном смысле", "переносн+ая рация, в переносном смысле"),
+        # A plural opens a sentence, a singular does not
         ("Стены дрожат. Руки тоже, у стены.", "ст+ены дрожат. р+уки тоже, у стены."),
+        ("Стены не дрожат. Окна целы!", "ст+ены не дрожат. +окна целы!"),
+        ("Берега не видно. Стены больше нет.", "берега не видно. стены больше нет."),
+        ("Голоса он не слышит. Волны не б+ыло.", "голоса он не слышит. волны не б+ыло."),
+        ("Стены стоят. Выхода нет.", "ст+ены стоят. выхода нет."),
+        # Two eyes and one eye
+        ("Глаза болят, он без глаза.", "глаз+а болят, он без глаза."),
+        ("Одног+о глаза нет, левого глаза, их глаза", "одног+о глаза нет, левого глаза, их глаз+а"),
+        # "Still" written without "ё"
+        (
+            "Все-таки все равно, но все же все ещё все равны",
+            "всё-таки всё равно, но всё же вс+е ещё вс+е равны",
+        ),
         # A mark in the text wins, an impossible one is dropped
-        ("Стал ещё +уже, стен+ы", "стал ещё +уже, стен+ы"),
+        ("Стал ещё +уже, стен+ы, вс+е равно", "стал ещё +уже, стен+ы, вс+е равно"),
         ("за+мок, все+, м+олок+о, +основной", "замок, вс+е, молоко, +основной"),
         ("кое-к+ак, мало-м+альск+и", "кое-к+ак, мало-мальски"),
     ],
@@ -46,12 +61,16 @@ def test_marks(text: str, spoken: str) -> None:
     assert prepare(text) == [spoken]
 
 
-def test_own_words_win_over_the_built_in_ones() -> None:
-    own, bad = read_words("кл+апан\n\n  Осн+овной \nстен+ы\nза\u0301мок\nпо-м+оему\n")
+def test_own_words_win_over_everything() -> None:
+    own, bad = read_words("кл+апан\n\n  Осн+овной \nстен+ы\nза\u0301мок\nпо-м+оему\nвс+е\n")
     assert not bad
-    text = "Стены: основной клапан, инженер-клапан, замок, зам+ок, по-моему, моему."
+    text = (
+        "Стены: основной клапан, инженер-клап+ан, замок, зам+ок, по-моему, по-мо+ему, моему,"
+        " все равно, все-таки."
+    )
     assert prepare(text, own) == [
-        "стен+ы: осн+овной кл+апан, инженер-кл+апан, з+амок, зам+ок, по-м+оему, моему."
+        "стен+ы: осн+овной кл+апан, инженер-кл+апан, з+амок, з+амок, по-м+оему, по-м+оему, моему,"
+        " вс+е равно, всё-таки."
     ]
 
 
@@ -86,15 +105,22 @@ def test_corrected_word_is_heard_after_a_new_recording(
     assert "Сохранено" in page.text and "бунк+ер\nусп+ех</textarea>" in page.text
 
     assert "Озвучить заново" in admin.get("/sessions/1").text
+    old = audio_path()
     admin.post("/sessions/1/voice")
     assert stored()[0] == Status.GENERATING
-    assert admin.get("/sessions/1/story.mp3").status_code == 200
+    page = admin.get("/sessions/1").text
+    assert "Озвучиваю заново" in page and old in page and "Эпилог" in page
+    assert "Озвучить заново" not in page
     admin.post("/sessions/1/voice")  # the second click changes nothing
     work(admin)
 
-    assert stored() == before
+    status, state = stored()
+    assert (status, state.model_copy(update={"audio_file": before[1].audio_file})) == before
     assert "бунк+ер." in " ".join(said) and "бункер." not in " ".join(said)
-    assert (data_dir / "sessions" / "1" / "story.mp3").read_bytes() == b"new"
+    # A new address, so that no browser plays the old recording from its cache.
+    assert audio_path() != old and admin.get(old).status_code == 404
+    assert admin.get(audio_path()).content == b"new"
+    assert recordings(data_dir) == [state.audio_file]
 
 
 def test_new_recording_does_not_start_stages_that_an_update_added() -> None:
@@ -103,19 +129,50 @@ def test_new_recording_does_not_start_stages_that_an_update_added() -> None:
     assert next_stage(state).name == AUDIO_STAGE
 
 
-def test_old_recording_stays_when_the_new_one_fails(
-    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+def test_new_recording_while_the_old_one_is_played(admin: TestClient, data_dir) -> None:
+    send(admin, review_form(start(admin)), "confirm")
+    work(admin)
+    old = audio_path()
+    with (data_dir / old.lstrip("/")).open("rb") as playing:
+        admin.post("/sessions/1/voice")
+        work(admin)
+        assert stored()[0] == Status.DONE and not stored()[1].error
+        assert playing.read(100)
+        assert len(recordings(data_dir)) == (2 if sys.platform == "win32" else 1)
+    work(admin)
+    assert audio_path() != old and recordings(data_dir) == [stored()[1].audio_file]
+
+
+def test_game_stays_complete_when_the_new_recording_fails(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch, data_dir
 ) -> None:
     send(admin, review_form(start(admin)), "confirm")
     work(admin)
-    old = admin.get("/sessions/1/story.mp3").content
+    before, old = stored(), audio_path()
     admin.post("/sessions/1/voice")
-    monkeypatch.setattr("app.pipeline.generation.record", None)
-    work(admin)
 
-    assert stored()[0] == Status.FAILED
-    assert 'src="/sessions/1/story.mp3"' in admin.get("/sessions/1").text
-    assert admin.get("/sessions/1/story.mp3").content == old
+    def fail(*args) -> None:
+        raise SpeechError("Нет голоса.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("app.pipeline.generation.record", fail)
+        work(admin)
+    status, state = stored()
+    assert status == Status.DONE and state.error == "Нет голоса."
+    assert state.model_copy(update={"error": ""}) == before[1]
+    page = admin.get("/sessions/1").text
+    assert "Нет голоса." in page and "Озвучить заново" in page and "Эпилог" in page
+    assert audio_path() == old and admin.get(old).status_code == 200
+    assert recordings(data_dir) == [state.audio_file]
+
+    admin.post("/sessions/1/voice")
+    assert "Нет голоса." not in admin.get("/sessions/1").text
+    work(admin)
+    assert stored()[0] == Status.DONE and not stored()[1].error and audio_path() != old
+
+
+def recordings(data_dir) -> list[str]:
+    return [path.name for path in (data_dir / "sessions" / "1").glob("story*")]
 
 
 def test_who_may_do_what(admin: TestClient) -> None:

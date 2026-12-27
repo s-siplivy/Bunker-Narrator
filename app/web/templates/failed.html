@@ -7,12 +7,6 @@
   <p>{{ state.error }}</p>
 </div>
 <p>{% if stage %}Этап: «{{ stage.label }}». {% endif %}Всё, что готово до него, сохранено{% if not state.can_return_to_review %}, броски кубика тоже{% endif %}.</p>
-{% if state.audio_file %}
-<section class="card">
-  <p>Прежняя запись:</p>
-  <audio controls preload="metadata" src="/sessions/{{ session.id }}/{{ state.audio_file }}"></audio>
-</section>
-{% endif %}
 <form class="card" method="post" action="/sessions/{{ session.id }}/retry">
   {% if is_story_unfinished %}{{ parts.story_options(state, tones, lengths, max_wishes) }}{% endif %}
   <button>Продолжить с этого этапа</button>

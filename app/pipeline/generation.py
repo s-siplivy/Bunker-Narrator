@@ -4,6 +4,7 @@ A stage changes the state only when it has succeeded. The worker saves the state
 a retry goes on with the stage that failed and finds the rolls of the earlier ones in place.
 """
 
+import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from itertools import pairwise
@@ -60,7 +61,7 @@ from app.speech.silero import open_silero
 from app.speech.voices import assign_voices
 
 AUDIO_STAGE = "audio"
-AUDIO_FILE = "story.mp3"
+RECORDINGS = "story*.mp3"  # pattern of the file names
 MAX_TIME = 999  # of any unit; more would only be a mistake
 
 
@@ -99,6 +100,7 @@ def is_story_unfinished(state: SessionState) -> bool:
 def voice_again(state: SessionState) -> None:
     """Prepare a finished game for a new recording. Stages that are newer than the game stay out."""
     state.completed = [s.name for s in planned_stages(state) if s.name != AUDIO_STAGE]
+    state.error = ""
 
 
 def planned_stages(state: SessionState) -> list[Stage]:
@@ -368,7 +370,7 @@ def _words_per_event(state: SessionState, chapters: list[Chapter]) -> int:
 
 def _record_track(state: SessionState, tools: Tools) -> None:
     # The same name for every attempt, so that an attempt that was killed leaves nothing behind.
-    part = tools.directory / f"{AUDIO_FILE}.part"
+    part = tools.directory / "story.mp3.part"
     tools.report("готовлю голос")  # the first time this can mean a long download
     try:
         with open_silero(tools.models_dir) as say:
@@ -379,10 +381,13 @@ def _record_track(state: SessionState, tools: Tools) -> None:
                 lambda done, total: tools.report(f"{done} из {total}"),
                 tools.own_stress,
             )
-        part.replace(tools.directory / AUDIO_FILE)
+        # A new name: Windows does not replace a file that is being played, and no browser can mix
+        # up two recordings. The worker deletes the old one.
+        name = f"story-{secrets.token_hex(4)}.mp3"
+        part.replace(tools.directory / name)
     finally:
         part.unlink(missing_ok=True)
-    state.audio_file = AUDIO_FILE
+    state.audio_file = name
 
 
 def _has_reserve(state: SessionState) -> bool:

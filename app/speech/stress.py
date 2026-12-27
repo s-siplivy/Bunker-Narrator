@@ -1,7 +1,7 @@
 """Word stress, written as "+" before the stressed vowel.
 
 The engine stresses most words well. The words below are those that Silero v5_6_ru was found to get
-wrong. In order of priority: a mark in the text, the list of the admin, these words, the engine.
+wrong. In order of priority: the list of the admin, a mark in the text, these words, the engine.
 """
 
 import re
@@ -19,17 +19,22 @@ _WORDS = (
     " доз+иметра доз+иметре доз+иметром доз+иметру жел+удкам крас+ивее легк+и некрол+ог"
     " пров+одкам профессор+ов учител+ях взят+а обнят+а оборвал+а отнят+а поднят+а"
     " заперл+ись заперс+я облегч+ит остан+овится отключен+а отключен+о подключен+а подключен+ы"
-    " закуп+орен закуп+орена закуп+орено закуп+орены закуп+орив закуп+орил закуп+орила"
-    " закуп+орили закуп+орит закуп+орить откуп+орил откуп+орила откуп+орили откуп+орить"
     " просверл+ит сверл+ит сверл+ят"
 ).split()
-_ADJECTIVES = "грунтов+ основн+ переносн+ +угольн".split()
-_ADJECTIVE_ENDINGS = "ый ой ая ую ое ого ому ом ым ые ых ыми".split()
-# Mostly read as "of the wall", which almost never opens a sentence: there it is "the walls".
+_ADJECTIVES = {
+    "основн+": "ой ая ую ое ого ому ом ым ые ых ыми",
+    "переносн+": "ой ая ую ое ого ому ым ые ых ыми",  # not "в перен+осном смысле"
+    "+угольн": "ый ой ая ую ое ого ому ом ым ые ых ыми",
+}
+# Mostly read as "of the wall", which rarely opens a sentence: there it is "the walls".
 _OPENING_WORDS = (
-    "берег+а в+олны голос+а г+оловы г+оры город+а дв+ери замк+и зеркал+а катер+а к+ости кра+я"
-    " н+оги +окна пол+я р+еки р+уки ст+ены тр+убы"
+    "берег+а в+олны голос+а г+оры замк+и зеркал+а катер+а к+ости н+оги +окна р+еки р+уки ст+ены"
 ).split()
+# ... unless the sentence goes on like "Берега не видно", which is about one.
+_NEGATION = re.compile(r"[^.!?…]*\b(?:нет|не [а-яё+]+(?:но|ло|ть|ти|[еи]т|ось))\b")
+_ONE_EYE = re.compile(r"\b(?:одного|без|правого|левого) $")
+# "Still" and "all the same", written without "ё".
+_YO = re.compile(r"все(?=(?:-таки| равно| же)\b)")
 
 _WORD = re.compile("[а-яё+]+(?:-[а-яё+]+)*")
 _MARKED_PART = re.compile(rf"[а-яё]*(?:\+[{VOWELS}][а-яё]*)?")
@@ -47,19 +52,30 @@ def mark(text: str, own: Mapping[str, str]) -> str:
     def look_up(match: re.Match[str]) -> str:
         # Several marks in one part of a word cannot all be right, so none of them counts.
         parts = [p if p.count("+") < 2 else p.replace("+", "") for p in match[0].split("-")]
-        word, start = "-".join(parts), match.start()
+        word = "-".join(parts)
+        if known := own.get(word.replace("+", "")):
+            return known
+        if _YO.match(text, match.start()):
+            return word.replace("все", "всё", 1)
+        if len(parts) > 1:
+            return "-".join(own.get(p.replace("+", "")) or _KNOWN.get(p, p) for p in parts)
         if "+" in word:
             return word
-        opens = not start or _SENTENCE_END.search(text, max(0, start - 2), start)
-        known = own.get(word) or (opens and _OPENING.get(word)) or _KNOWN.get(word)
-        if known:
+        if known := _known(word, text, match):
             return known
-        if len(parts) > 1:
-            return "-".join(own.get(part) or _KNOWN.get(part, part) for part in parts)
         # With a hyphen, because the engine stresses "ё" in "трёхлетний" and nothing else.
         return _NUMERAL.sub(r"\1-", word).replace("ёх-дневн", "ёх-дн+евн")
 
     return _WORD.sub(look_up, text)
+
+
+def _known(word: str, text: str, match: re.Match[str]) -> str | None:
+    before = text[max(0, match.start() - 12) : match.start()].replace("+", "")
+    if word == "глаза" and _ONE_EYE.search(before):
+        return None
+    if word in _OPENING and (not before or _SENTENCE_END.search(before)):
+        return None if _NEGATION.match(text, match.end()) else _OPENING[word]
+    return _KNOWN.get(word)
 
 
 def read_words(text: str) -> tuple[dict[str, str], list[str]]:
@@ -84,6 +100,6 @@ def _by_spelling(words: Iterable[str]) -> dict[str, str]:
 
 
 _KNOWN = _by_spelling(_WORDS) | _by_spelling(
-    stem + ending for stem in _ADJECTIVES for ending in _ADJECTIVE_ENDINGS
+    stem + ending for stem, endings in _ADJECTIVES.items() for ending in endings.split()
 )
 _OPENING = _by_spelling(_OPENING_WORDS)

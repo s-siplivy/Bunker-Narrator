@@ -18,12 +18,22 @@
 {% endmacro %}
 {% block content %}
 <h1>Игра {{ session.id }}</h1>
+{% if state.error %}
+<div class="error" role="alert">
+  <p>Новая запись не получилась, осталась прежняя. {{ state.error }}</p>
+</div>
+{% endif %}
 {% if state.audio_file %}
 {% set audio = "/sessions/" ~ session.id ~ "/" ~ state.audio_file %}
 <section class="card">
   <audio controls preload="metadata" src="{{ audio }}"></audio>
   <p><a class="button" href="{{ audio }}" download>Скачать MP3</a></p>
+  {% if recording %}
+  <p id="progress" aria-live="polite">Озвучиваю заново{% if progress %}: {{ progress }}{% endif %}…</p>
+  <p class="muted">Пока можно слушать прежнюю запись.</p>
+  {% else %}
   {{ voice_again("Озвучить заново") }}
+  {% endif %}
 </section>
 {% else %}
 <section class="card">{{ voice_again("Озвучить") }}</section>

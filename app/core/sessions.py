@@ -105,6 +105,12 @@ def forget_session(conn: sqlite3.Connection, session_id: int) -> None:
     conn.execute("DELETE FROM sessions WHERE id = ? AND status = ?", (session_id, Status.DELETED))
 
 
+def find_state(conn: sqlite3.Connection, session_id: int) -> str | None:
+    """Return the saved state of a session; None when it is gone."""
+    row = conn.execute(f"{_SELECT} AND sessions.id = ?", (session_id,)).fetchone()
+    return row["state"] if row else None
+
+
 def take_next(conn: sqlite3.Connection) -> Session | None:
     """Return the session whose next stage should run now and count the attempt.
 

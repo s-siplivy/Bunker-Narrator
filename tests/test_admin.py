@@ -16,12 +16,11 @@ from app.llm.demo import DemoProvider
 from app.llm.errors import UnavailableError
 from app.llm.schemas import AssessmentInput, EventsInput
 from app.pipeline import worker as worker_module
-from app.pipeline.generation import AUDIO_FILE
 from app.pipeline.photos import directory_lock, store_photo
 from app.pipeline.worker import Worker
 from app.speech.recording import record
 from app.web import sessions
-from tests.games import PASSWORD, files, review_form, send, start, stored, work
+from tests.games import PASSWORD, audio_path, files, review_form, send, start, stored, work
 
 ADMIN = {"name": "Анна", "password": PASSWORD}
 OTHER = {"name": "Боря", "password": PASSWORD}
@@ -350,11 +349,12 @@ def test_worker_does_not_wait_for_an_upload(admin: TestClient, data_dir) -> None
 def test_delete_while_the_mp3_is_played(admin: TestClient, data_dir) -> None:
     send(admin, review_form(start(admin)), "confirm")
     work(admin)
-    with (data_dir / "sessions" / "1" / AUDIO_FILE).open("rb") as playing:
+    path = audio_path()
+    with (data_dir / path.lstrip("/")).open("rb") as playing:
         admin.post("/sessions/1/delete")
         work(admin)
         assert playing.read(100)
-        assert admin.get(f"/sessions/1/{AUDIO_FILE}").status_code == 404
+        assert admin.get(path).status_code == 404
         assert "Игра 1" not in admin.get("/admin/sessions").text
         assert is_gone(admin, data_dir) == (sys.platform != "win32")
     work(admin)
