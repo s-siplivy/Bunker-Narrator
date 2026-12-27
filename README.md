@@ -5,7 +5,8 @@ app will read photos of the cards, invent what happens next, roll the dice and t
 MP3 in Russian.
 
 **Status: early.** The first start creates an admin, then there is a login and an empty session list.
-The game rules exist in code, but there is no way to play yet.
+The admin can choose and test an LLM service under "Настройки". The game rules and the LLM stages
+exist in code, but there is no way to play yet.
 
 ## Requirements
 

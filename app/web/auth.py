@@ -60,6 +60,16 @@ def require_user(request: Request) -> users.User:
 CurrentUser = Annotated[users.User, Depends(require_user)]
 
 
+def require_admin(user: CurrentUser) -> users.User:
+    """Return the logged-in admin or refuse."""
+    if not user.is_admin:
+        raise HTTPException(403, "Эта страница только для администратора.")
+    return user
+
+
+AdminUser = Annotated[users.User, Depends(require_admin)]
+
+
 def redirect_to_login(request: Request, exc: Exception) -> Response:
     """Answer LoginRequired. The login page itself leads to the first-start page if needed."""
     return RedirectResponse("/login", status_code=303)

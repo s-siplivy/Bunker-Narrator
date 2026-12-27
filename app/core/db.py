@@ -34,6 +34,7 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         )
         """,
     ),
+    ("CREATE TABLE llm_cache (key TEXT PRIMARY KEY, answer TEXT NOT NULL)",),
 )
 
 

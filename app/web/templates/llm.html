@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Настройки LLM{% endblock %}
+{% block content %}
+<h1>Настройки LLM</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+<form class="card" method="post" action="/admin/llm" autocomplete="off">
+  <label>Сервис
+    <select name="provider">
+      {% for service in services %}
+      <option value="{{ service.name }}" {{ "selected" if service.name == provider }}>{{ service.label }}</option>
+      {% endfor %}
+      <option value="demo" {{ "selected" if provider == "demo" }}>Демо: готовые ответы, без ключа</option>
+    </select>
+  </label>
+  {% for service in services %}
+  <fieldset>
+    <legend>{{ service.label }}</legend>
+    <label>Модель
+      <input name="{{ service.name }}_model" value="{{ service.model }}"
+             list="{{ service.name }}-models" autocapitalize="none" spellcheck="false">
+    </label>
+    <datalist id="{{ service.name }}-models">
+      {% for model in service.models %}<option value="{{ model }}">{% endfor %}
+    </datalist>
+    <label>Ключ API
+      <input name="{{ service.name }}_key" type="password" autocomplete="new-password"
+             placeholder="{{ 'Сохранён (пусто — не менять)' if service.has_key else 'Не задан' }}">
+    </label>
+    {% if service.has_key %}
+    <label class="check">
+      <input name="{{ service.name }}_forget" type="checkbox" value="1"> Удалить сохранённый ключ
+    </label>
+    {% endif %}
+  </fieldset>
+  {% endfor %}
+  <button>Сохранить</button>
+</form>
+<form class="card" method="post" action="/admin/llm/test">
+  <p class="muted">Проверка отправит выбранному сервису один короткий запрос с сохранёнными настройками. Это может занять до минуты.</p>
+  <button class="secondary">Проверить связь</button>
+</form>
+{% endblock %}

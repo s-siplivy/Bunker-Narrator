@@ -70,6 +70,7 @@ label {
 
 /* 1rem text keeps iOS from zooming in on focus; 2.75rem is a comfortable touch target. */
 input,
+select,
 button {
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
@@ -78,7 +79,8 @@ button {
   font: inherit;
 }
 
-input {
+input,
+select {
   width: 100%;
   background: var(--bg);
   color: var(--text);
@@ -97,6 +99,30 @@ button.secondary {
   border-color: var(--border);
   color: var(--text);
   font-weight: 400;
+}
+
+fieldset {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.check input {
+  width: 1.25rem;
+}
+
+a {
+  color: var(--accent);
 }
 
 :focus-visible {

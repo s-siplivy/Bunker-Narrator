@@ -1,0 +1,82 @@
+"""LLM settings page."""
+
+import logging
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core import db
+from app.core.config import load_config
+from app.core.security import load_secret
+from app.core.settings import load_settings
+from app.llm.settings import SECTION, LlmSettings
+
+SETUP = {"name": "Анна", "password": "correct horse", "repeat": "correct horse"}
+KEY = "sk-ant-secret"
+
+
+@pytest.fixture
+def admin(client: TestClient) -> TestClient:
+    """Browser with a logged-in admin."""
+    client.post("/setup", data=SETUP)
+    return client
+
+
+def saved() -> LlmSettings:
+    """The settings as they are stored."""
+    config = load_config()
+    with db.connect(config.db_path) as conn:
+        return load_settings(conn, load_secret(config), SECTION, LlmSettings)
+
+
+def test_only_for_admins(client: TestClient) -> None:
+    assert client.get("/admin/llm").url.path == "/setup"
+    client.post("/setup", data=SETUP)
+    assert "/admin/llm" in client.get("/").text
+    with db.connect(load_config().db_path) as conn:
+        conn.execute("UPDATE users SET is_admin = 0")
+
+    assert "/admin/llm" not in client.get("/").text
+    assert client.get("/admin/llm").status_code == 403
+    assert client.post("/admin/llm", data={"provider": "demo"}).status_code == 403
+    assert client.post("/admin/llm/test").status_code == 403
+    assert saved().provider == "claude"
+
+
+def test_key_is_saved_kept_and_removed_but_never_shown(admin: TestClient) -> None:
+    form = {"provider": "claude", "claude_model": "claude-sonnet-5-6"}
+
+    page = admin.post("/admin/llm", data=form | {"claude_key": f" {KEY} "})
+    assert "Сохранено" in page.text and "claude-sonnet-5-6" in page.text
+    assert KEY not in page.text
+    assert saved().claude_key.get_secret_value() == KEY
+
+    admin.post("/admin/llm", data=form | {"claude_key": "", "claude_model": ""})
+    assert saved().claude_key.get_secret_value() == KEY
+    assert saved().claude_model == "claude-opus-5-6"
+
+    admin.post("/admin/llm", data=form | {"claude_forget": "1"})
+    assert saved().claude_key.get_secret_value() == ""
+
+
+@pytest.mark.parametrize(
+    "changes", [{"claude_key": "ключ-по-русски"}, {"claude_key": KEY, "provider": "unknown"}]
+)
+def test_invalid_form_does_not_show_the_key(
+    admin: TestClient, changes: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    page = admin.post("/admin/llm", data={"provider": "claude"} | changes)
+
+    assert page.status_code == 400 and "Не сохранено" in page.text
+    assert changes["claude_key"] not in page.text + caplog.text
+    assert saved() == LlmSettings()
+
+
+def test_connection_test(admin: TestClient) -> None:
+    assert "Ключ API не задан" in admin.post("/admin/llm/test").text
+
+    admin.post("/admin/llm", data={"provider": "demo"})
+
+    assert "Связь есть" in admin.post("/admin/llm/test").text
