@@ -3,6 +3,7 @@
 from typing import Any
 
 from app.game.models import BunkerResult, CheckResult, EventResult, Outcome, RewardKind
+from app.game.settings import GameSettings
 from app.llm.schemas import NARRATOR, StoryLine
 from app.pipeline.chapters import (
     Chapter,
@@ -36,13 +37,12 @@ def _chapter(chapter: Chapter, names: dict[str, str], state: SessionState) -> di
         ending = "Финал пройден." if is_good else "Финал провален."
     else:
         ending = describe_end(chapter, "Бункер", state.settings.characters_can_die)
-    max_lives = state.settings.lives_per_bunker
     return {
         "key": chapter.key,
         "title": TITLES[chapter.key],
         # The shelter of the main bunker is on a card, that of the reserve one was invented.
         "shelter": chapter.shelter if chapter.key == "reserve" else "",
-        "events": [_event(event, names, max_lives) for event in chapter.events],
+        "events": [_event(event, names, state.settings) for event in chapter.events],
         "ending": ending,
         "is_good": is_good,
         "facts": [] if is_final else _facts(chapter, names, state),
@@ -68,7 +68,7 @@ def _facts(chapter: Chapter, names: dict[str, str], state: SessionState) -> list
     return [(label, text) for label, text in facts.items() if text]
 
 
-def _event(played: PlayedEvent, names: dict[str, str], max_lives: int) -> dict[str, Any]:
+def _event(played: PlayedEvent, names: dict[str, str], settings: GameSettings) -> dict[str, Any]:
     result = played.result
     helps, harms = split_modifiers(result)
     total = sum(m.value for m in result.modifiers)
@@ -86,18 +86,22 @@ def _event(played: PlayedEvent, names: dict[str, str], max_lives: int) -> dict[s
         ),
         "total": _signed(result.modifiers_total),
         "is_capped": total != result.modifiers_total,
-        "target": _target(result.chance),
+        "target": _target(result, settings),
         "outcome": OUTCOMES[result.outcome],
         "lines": _lines(played.lines, names),
-        "changes": _changes(result, names, max_lives),
+        "changes": _changes(result, names, settings.lives_per_bunker),
     }
 
 
-def _target(chance: int) -> str:
+def _target(result: CheckResult, settings: GameSettings) -> str:
     """Say what had to be rolled. Critical results never contradict it, see GameSettings."""
-    if chance == 0:
-        return "успех невозможен"
-    return "успех обеспечен" if chance == 100 else f"нужно не больше {chance}"
+    certain = {0: "успех невозможен", 100: "успех обеспечен"}
+    text = certain.get(result.chance, f"нужно не больше {result.chance}")
+    if result.outcome == Outcome.CRITICAL_SUCCESS:
+        text += f", критический успех — до {settings.critical_success_max}"
+    elif result.outcome == Outcome.CRITICAL_FAILURE:
+        text += f", критический провал — от {settings.critical_failure_min}"
+    return text
 
 
 def _changes(result: CheckResult, names: dict[str, str], max_lives: int) -> list[tuple[str, str]]:

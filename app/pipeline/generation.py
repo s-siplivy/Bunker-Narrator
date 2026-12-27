@@ -389,7 +389,7 @@ def _record_track(state: SessionState, tools: Tools) -> None:
         part.replace(tools.directory / name)
     finally:
         part.unlink(missing_ok=True)
-    state.audio_file = name
+    state.previous_audio_file, state.audio_file = state.audio_file, name
 
 
 def _has_reserve(state: SessionState) -> bool:

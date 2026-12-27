@@ -53,6 +53,7 @@ CHANGED_ELSEWHERE = (
     "Игру уже изменили в другой вкладке. На странице ваш вариант: сохраните его ещё раз, чтобы он"
     " заменил тот, или откройте страницу заново."
 )
+NOT_SAVED = "{}, правки не сохранены. Откройте её из списка игр."
 FormText = Annotated[str, Form()]
 
 
@@ -156,18 +157,19 @@ def review(request: Request, user: CurrentUser, session_id: Id, form: UploadForm
     refresh.all for all photos that could not be read.
     Only recognize takes new photos; with any other button they are an error, not a silent loss.
     """
+    action, _, target = str(form.get("action") or "save").partition(".")
     session = _find(request, user, session_id)
-    if session.status != Status.REVIEW:
+    is_open = session.status == Status.REVIEW
+    if not is_open and action != "save":
         return _to_session(session_id)
     state = load_state(session)
     failed = _failed_zones(state)  # before the edits: typed cards settle an error
     errors = forms.read_review(state, form)
-    if form.get("revision") != str(session.revision):
-        return _review_page(request, user, session, state, form, [CHANGED_ELSEWHERE], 409)
+    if not is_open or form.get("revision") != str(session.revision):
+        return _review_page(request, user, session, state, form, [_conflict(session)], 409)
 
     uploads, photo_errors = forms.read_photos(form)
     errors += photo_errors
-    action, _, target = str(form.get("action") or "save").partition(".")
     zone = Zone(target) if action in ("recognize", "refresh") and target in Zone else None
     zones = failed if (action, target) == ("refresh", "all") else [zone] if zone else []
     if zone and not (uploads.get(zone) if action == "recognize" else state.photos[zone].files):
@@ -203,9 +205,9 @@ def review(request: Request, user: CurrentUser, session_id: Id, form: UploadForm
         _delete_photos(directory, old_files if saved else new_files)
     if errors or not saved:
         session = _find(request, user, session_id)
-        if session.status == Status.REVIEW:
+        if session.status == Status.REVIEW or (action == "save" and not saved):
             state.photos = load_state(session).photos
-            errors, error_status = (errors, 400) if saved else ([CHANGED_ELSEWHERE], 409)
+            errors, error_status = (errors, 400) if saved else ([_conflict(session)], 409)
             return _review_page(request, user, session, state, form, errors, error_status)
     return _to_session(session_id, "?saved=1" if saved and status == Status.REVIEW else "")
 
@@ -236,7 +238,6 @@ def record_again(request: Request, user: CurrentUser, session_id: Id) -> Respons
     session = _find(request, user, session_id)
     if session.status == Status.DONE:
         state = load_state(session)
-        state.previous_audio_file = state.audio_file
         voice_again(state)
         _save(request, session, Status.GENERATING, state)
     return _to_session(session_id)
@@ -275,6 +276,8 @@ def photo(
     if not any(name in photos.files for photos in load_state(session).photos.values()):
         raise HTTPException(404)
     path = _config(request).session_dir(session_id) / name
+    if not path.is_file():
+        raise HTTPException(404)
     headers = {"Cache-Control": "private, max-age=604800, immutable"}
     if small:
         return Response(small_copy(path), media_type="image/jpeg", headers=headers)
@@ -418,6 +421,14 @@ def _review_page(
         "failures": _describe_failures(state),
     }
     return _page(request, user, "review.html", context, error_status if errors else 200)
+
+
+def _conflict(session: Session) -> str:
+    """Say why edits were not saved."""
+    if session.status == Status.REVIEW:
+        return CHANGED_ELSEWHERE
+    is_reading = session.status in (Status.UPLOADING, Status.RECOGNIZING)
+    return NOT_SAVED.format("Фото этой игры сейчас читаются" if is_reading else "Игра уже запущена")
 
 
 def _failed_zones(state: SessionState) -> list[Zone]:

@@ -149,19 +149,15 @@ document.addEventListener("click", (event) => {
   }
 });
 
-// A tap beside the checkbox must not cost a card. Disabled fields are not sent.
+// A tap beside the checkbox must not cost a card. Outside the page its fields are not sent.
 function hideCard(row) {
-  const fields = row.querySelectorAll("input, textarea");
   const note = document.createElement("li");
   note.className = "undo";
   const back = document.createElement("button");
   back.type = "button";
   back.className = "secondary";
   back.textContent = "Вернуть";
-  back.addEventListener("click", () => {
-    note.replaceWith(row);
-    fields.forEach((field) => (field.disabled = false));
-  });
+  back.addEventListener("click", () => note.replaceWith(row));
   note.append("Карта убрана.", back);
   row.replaceWith(note);
   back.focus();
@@ -191,14 +187,14 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
   let busy = false;
   let sent = false;
   let dirty = false;
+  let hiding = 0;
 
   for (const kind of ["input", "change", "click"]) {
     form.addEventListener(kind, (event) => {
       if (kind === "click" && !event.target.closest(".remove, .undo, [data-add]")) return;
       dirty = true;
-      if (busy) return;
-      message.hidden = true; // it may be about what was just corrected
       event.target.removeAttribute("aria-invalid");
+      if (!busy) message.hidden = true; // it may be about what was just corrected
     });
   }
 
@@ -230,6 +226,8 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
     let saved = false;
     dirty = false; // what is typed from now on is not in this request
     setBusy(true);
+    // After any other button the page is left, and what is typed meanwhile would be lost.
+    if (button?.value !== "save") setLocked(true);
     say(hasPhotos(form) ? "Загружаю фото…" : "Сохраняю…", false);
     try {
       // Not form.action: that finds the buttons with this name.
@@ -241,7 +239,10 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
         // Without a reload, which would lead back to the top of a long page.
         takeFresh(await response.text(), "[data-fresh]");
         saved = true;
-        say("Сохранено.", false);
+        const warning = document.getElementById("repeated-names")?.textContent;
+        const result = dirty ? "Сохранено, но последние правки ещё нет." : "Сохранено.";
+        say([result, warning].filter(Boolean).join("\n"), false);
+        if (!dirty && !warning) hiding = setTimeout(() => (message.hidden = true), 4000);
       } else if (response.redirected) {
         sent = true;
         location.assign(response.url);
@@ -258,6 +259,7 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
     }
     dirty ||= !saved;
     setBusy(false);
+    setLocked(false);
   });
 
   function showErrors(html, status) {
@@ -272,7 +274,13 @@ for (const form of document.querySelectorAll("form[data-upload]")) {
     for (const field of form.elements) if (field.matches("button")) field.disabled = value;
   }
 
+  // Not the whole form: an inert message would not be read out.
+  function setLocked(value) {
+    for (const part of form.children) part.inert = value && part !== message;
+  }
+
   function say(text, isError) {
+    clearTimeout(hiding);
     message.textContent = text;
     message.classList.toggle("error", isError);
     message.hidden = false;
@@ -294,7 +302,7 @@ function showGaps(form) {
 // Recognising replaces the cards of a zone together with the edits.
 function mayReplaceCards(form, button) {
   const zones = button.value === "refresh.all"
-    ? [...form.querySelectorAll("[data-failed]")]
+    ? [...form.querySelectorAll("[data-failed]")].map((mark) => mark.closest("section"))
     : [button.closest("section")];
   const fields = zones.flatMap((zone) => [...zone.querySelectorAll("textarea, .person input[name$=name]")]);
   return !fields.some((field) => field.value.trim())

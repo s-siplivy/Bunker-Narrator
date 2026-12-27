@@ -40,11 +40,11 @@ to the base chance and rolls from 1 to 100. An effect of 3 points or less does n
   starts, so they also reach a game that is already running.
 - "Ударения": words that the voice stresses wrongly, one per line, with "+" before the stressed vowel
   ("кл+апан"). They count from the next recording on. "Озвучить заново" on the page of a finished
-  game makes a new MP3 with them, without the LLM. The previous one stays available at
-  its address until the next recording, for those who are still listening to it.
+  game makes a new MP3 with them, without the LLM. The previous one stays available at its address
+  until the next recording, for those who are still listening to it.
 - "Правила игры", the defaults of a new game: length and rules. Existing games keep their own values.
-- Users. Only admins change passwords. The games of a deleted user go to the admin who deletes the account. Nobody can delete their
-  own account, so an admin always remains.
+- Users. Only admins change passwords. The games of a deleted user go to the admin who deletes the
+  account. Nobody can delete their own account, so an admin always remains.
 - "Все игры": all games with their size on disk.
 
 Games are kept until somebody deletes them; users can delete their own at the bottom of the game's

@@ -280,6 +280,11 @@ form[data-upload] > .actions {
   background: var(--bg);
 }
 
+/* While the page is being sent. The buttons fade on their own. */
+form > section[inert] {
+  opacity: 0.55;
+}
+
 .actions + .form-message {
   bottom: 4.25rem;
 }
@@ -443,6 +448,12 @@ section.card.compact {
   color: var(--accent);
   text-align: center;
   cursor: pointer;
+}
+
+/* The field itself cannot be seen. */
+.photo-input.enhanced label:has([aria-invalid]) {
+  border-color: var(--error);
+  outline: 1px solid var(--error);
 }
 
 .photo-input.enhanced label:focus-within {

@@ -660,6 +660,28 @@ def test_two_tabs_and_double_clicks(client: TestClient) -> None:
     assert send(client, form, "confirm").status_code == 200
     assert stored() == after_first and after_first[1].catastrophe == "Вторая вкладка"
 
+    # The game has left the review: edits must not vanish without a word.
+    page = send(client, form | {"catastrophe": "Поздняя правка"}, "save")
+    assert page.status_code == 409 and "Поздняя правка" in page.text
+    assert "Игра уже запущена, правки не сохранены" in page.text and 'role="alert"' in page.text
+    assert stored() == after_first
+
+
+def test_edits_during_recognition_are_refused(client: TestClient) -> None:
+    form = review_form(start(client))
+    send(client, form, "refresh.main")
+    page = send(client, form, "save")
+    assert page.status_code == 409 and "сейчас читаются, правки не сохранены" in page.text
+    assert "Читаю карточки" in send(client, form, "refresh.main").text
+
+
+def test_missing_photo_file(client: TestClient, data_dir) -> None:
+    start(client)
+    name = stored()[1].photos["main"].files[0]
+    (data_dir / "sessions" / "1" / name).unlink()
+    for query in ("", "?small=1"):
+        assert client.get(f"/sessions/1/photos/{name}{query}").status_code == 404
+
 
 # --- New session and uploads
 

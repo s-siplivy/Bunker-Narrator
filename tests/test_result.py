@@ -10,6 +10,7 @@ from app.game.models import (
     Reward,
     RewardKind,
 )
+from app.game.settings import GameSettings
 from app.web.result import describe_game
 from tests.test_track import bunker, check, event, game
 
@@ -66,9 +67,19 @@ def test_cards_of_an_event(values: tuple, total: int, is_capped: bool, sides: st
 
 
 @pytest.mark.parametrize(
-    ("chance", "target"),
-    [(0, "успех невозможен"), (60, "нужно не больше 60"), (100, "успех обеспечен")],
+    ("chance", "outcome", "target"),
+    [
+        (0, Outcome.FAILURE, "успех невозможен"),
+        (60, Outcome.SUCCESS, "нужно не больше 60"),
+        (100, Outcome.SUCCESS, "успех обеспечен"),
+        (60, Outcome.CRITICAL_SUCCESS, "нужно не больше 60, критический успех — до 7"),
+        (60, Outcome.CRITICAL_FAILURE, "нужно не больше 60, критический провал — от 90"),
+    ],
 )
-def test_what_had_to_be_rolled(chance: int, target: str) -> None:
-    [chapter] = describe_game(game(bunker(event(chance=chance))))
+def test_what_had_to_be_rolled(chance: int, outcome: Outcome, target: str) -> None:
+    state = game(bunker(event(outcome, chance=chance)))
+    state.settings = GameSettings(
+        critical_success_max=7, critical_failure_min=90, lowest_chance=10, highest_chance=80
+    )
+    [chapter] = describe_game(state)
     assert chapter["events"][0]["target"] == target

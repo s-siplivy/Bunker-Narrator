@@ -180,7 +180,7 @@ def test_game_stays_complete_when_the_new_recording_fails(
         work(admin)
     status, state = stored()
     assert status == Status.DONE and state.error == "Нет голоса."
-    assert state.model_copy(update={"error": "", "previous_audio_file": ""}) == before[1]
+    assert state.model_copy(update={"error": ""}) == before[1]
     page = admin.get("/sessions/1").text
     assert "Нет голоса." in page and "Озвучить заново" in page and "Эпилог" in page
     assert audio_path() == old and admin.get(old).status_code == 200
@@ -190,6 +190,13 @@ def test_game_stays_complete_when_the_new_recording_fails(
     assert "Нет голоса." not in admin.get("/sessions/1").text
     work(admin)
     assert stored()[0] == Status.DONE and not stored()[1].error and audio_path() != old
+
+    admin.post("/sessions/1/voice")
+    with monkeypatch.context() as patch:
+        patch.setattr("app.pipeline.generation.record", fail)
+        work(admin)
+    work(admin)
+    assert admin.get(old).status_code == 200  # a failure does not count as the next recording
 
 
 def recordings(data_dir) -> list[str]:
