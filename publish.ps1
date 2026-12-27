@@ -9,7 +9,7 @@ Needs a clean git tree, a running Docker and a prior 'docker login'.
 Image tag such as 0.1.0. Required.
 
 .PARAMETER Image
-Image name without a tag, such as yourname/bunker-manager.
+Image name without a tag, such as yourname/bunker-narrator.
 Defaults to BUNKER_IMAGE from the .env file.
 
 .PARAMETER DryRun
@@ -50,7 +50,7 @@ try {
         throw 'No image name. Pass -Image or set BUNKER_IMAGE in .env.'
     }
     if ($Image -cnotmatch '\A[a-z0-9._/:-]+\z' -or ($Image -split '/')[-1].Contains(':')) {
-        throw "'$Image' is not a valid image name. Use lower case and no tag, such as yourname/bunker-manager."
+        throw "'$Image' is not a valid image name. Use lower case and no tag, such as yourname/bunker-narrator."
     }
 
     $changes = Invoke-Native git @('status', '--porcelain')

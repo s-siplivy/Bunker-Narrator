@@ -1,4 +1,4 @@
-# BunkerManager
+# Bunker-Narrator
 
 A private web app for the card game "Bunker". After the players choose who enters the bunker, the
 app reads photos of the cards, invents what happens next, rolls the dice and tells the story in
@@ -105,7 +105,7 @@ There is no hosted CI: run `.\ci.ps1` before you push.
 
 Once:
 
-1. Copy `.env.example` to `.env` and set `BUNKER_IMAGE`, for example `yourname/bunker-manager`.
+1. Copy `.env.example` to `.env` and set `BUNKER_IMAGE`, for example `yourname/bunker-narrator`.
 2. Create that repository on Docker Hub. Make it private if the code should stay private: a push to
    a name that does not exist usually creates a public one.
 3. Start Docker Desktop and run `docker login`.

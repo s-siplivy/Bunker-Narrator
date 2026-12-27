@@ -1,4 +1,4 @@
-# BunkerManager
+# Bunker-Narrator
 
 Private web app for the card game "Bunker": the user photographs the cards, an LLM recognises them
 and writes what happens next, code rolls the dice, and the result is one Russian MP3 with the story.

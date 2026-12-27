@@ -1,1 +1,1 @@
-"""BunkerManager web application."""
+"""Bunker-Narrator web application."""

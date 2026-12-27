@@ -35,7 +35,7 @@ try {
         $step = 'docker build'
         Write-Host "== $step"
         Assert-DockerRunning
-        Invoke-Native docker @('build', '--tag', 'bunker-manager:ci', '.')
+        Invoke-Native docker @('build', '--tag', 'bunker-narrator:ci', '.')
     }
 } catch {
     Write-Host "CI FAILED at step: $step" -ForegroundColor Red

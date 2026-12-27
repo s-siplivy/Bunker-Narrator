@@ -1,6 +1,6 @@
 # Third-party licences
 
-BunkerManager itself is licensed under the [Apache License 2.0](LICENSE). This repository contains no
+Bunker-Narrator itself is licensed under the [Apache License 2.0](LICENSE). This repository contains no
 third-party code: the parts below are installed or downloaded separately and keep their own licences.
 Each Python package brings its full licence text in its `*.dist-info` directory, also in the Docker
 image.
@@ -12,7 +12,7 @@ image.
 | [Silero](https://github.com/snakers4/silero-models) voice model `v5_6_ru` | CC BY-NC 4.0 according to its README |
 
 The app downloads the model from its authors on the first start; it is neither in this repository nor
-in the image. The Apache licence of BunkerManager does not extend to it: **for commercial use, replace
+in the image. The Apache licence of Bunker-Narrator does not extend to it: **for commercial use, replace
 the voice model or get a licence from its authors.**
 
 ## Python packages of the app

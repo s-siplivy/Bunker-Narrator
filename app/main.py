@@ -54,7 +54,7 @@ def create_app() -> FastAPI:
     init_db(config.db_path)
 
     app = _App(
-        title="BunkerManager",
+        title="Bunker-Narrator",
         dependencies=[Depends(reject_cross_site)],
         openapi_url=None,  # also turns off the public /docs pages
         max_body_size=MAX_FORM_BYTES,
