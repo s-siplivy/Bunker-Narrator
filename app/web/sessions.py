@@ -19,6 +19,7 @@ from app.pipeline.generation import (
     is_story_unfinished,
     next_stage,
     planned_stages,
+    voice_again,
 )
 from app.pipeline.lengths import LENGTHS
 from app.pipeline.photos import PhotoError, directory_lock, store_photo
@@ -192,6 +193,17 @@ def retry(
         if is_story_unfinished(state):
             forms.read_story_options(state, tone, length, wishes)
         state.error = ""
+        _save(request, session, Status.GENERATING, state)
+    return _to_session(session_id)
+
+
+@router.post("/sessions/{session_id}/voice")
+def record_again(request: Request, user: CurrentUser, session_id: int) -> Response:
+    """Make a new MP3 of a finished game, without the LLM. The old one stays until it is ready."""
+    session = _find(request, user, session_id)
+    if session.status == Status.DONE:
+        state = load_state(session)
+        voice_again(state)
         _save(request, session, Status.GENERATING, state)
     return _to_session(session_id)
 

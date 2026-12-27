@@ -28,7 +28,12 @@ from app.llm.settings import SECTION, LlmSettings, create_provider
 from app.pipeline.generation import Tools, next_stage
 from app.pipeline.photos import directory_lock
 from app.pipeline.recognition import next_zone, recognize_zone
-from app.pipeline.settings import INSTRUCTIONS_SECTION, Instructions
+from app.pipeline.settings import (
+    INSTRUCTIONS_SECTION,
+    STRESS_SECTION,
+    Instructions,
+    StressSettings,
+)
 from app.pipeline.state import SessionState, load_state
 from app.speech.errors import SpeechError
 
@@ -195,9 +200,11 @@ class Worker:
 
         with db.connect(self._config.db_path) as conn:
             instructions = load_settings(conn, self._secret, INSTRUCTIONS_SECTION, Instructions)
+            stress = load_settings(conn, self._secret, STRESS_SECTION, StressSettings)
         return Tools(
             provider=self._provider,
             instructions=instructions,
+            own_stress=stress.words,
             rng=self._rng,
             directory=self._config.session_dir(session.id),
             models_dir=self._config.models_dir,

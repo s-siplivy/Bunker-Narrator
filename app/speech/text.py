@@ -6,6 +6,7 @@ asked to write that way already; this module deals with everything that slips th
 
 import re
 import unicodedata
+from collections.abc import Mapping
 
 from app.speech.numbers import (
     LIMIT,
@@ -18,11 +19,11 @@ from app.speech.numbers import (
     ordinal,
     plural,
 )
+from app.speech.stress import VOWELS, mark, read_accents
 
 # Silero gives up at about 900 characters, and its memory grows with the length.
 MAX_LENGTH = 400
 
-_VOWELS = "аеёиоуыэюя"
 _SPACE = "[ \u00a0\u2009\u202f]"
 
 # Read letter by letter or simply known. Everything else in Latin letters is transliterated.
@@ -142,16 +143,18 @@ _LATIN_SOUNDS = {
 _LATIN_SOUND = re.compile("|".join(sorted(_LATIN_SOUNDS, key=len, reverse=True)))
 
 
-def prepare(text: str) -> list[str]:
-    """Return the text in pieces that the engine can read; empty when there is nothing to say."""
-    return _split(_clean(_spell_words(_spell_numbers(_unify(text)))))
+def prepare(text: str, own_stress: Mapping[str, str] | None = None) -> list[str]:
+    """Return the text in pieces that the engine can read; empty when there is nothing to say.
+
+    own_stress are the words of the admin, see stress.mark.
+    """
+    return _split(mark(_clean(_spell_words(_spell_numbers(_unify(text)))), own_stress or {}))
 
 
 def _unify(text: str) -> str:
     """Bring many ways to write the same thing down to one."""
     text = unicodedata.normalize("NFKC", text.replace("№", " номер "))
-    text = re.sub(rf"([{_VOWELS}])\u0301", r"+\1", text, flags=re.IGNORECASE)
-    text = "".join(map(_base_letter, text))
+    text = "".join(map(_base_letter, read_accents(text)))
     for pattern, words in _ABBREVIATIONS.items():
         text = re.sub(rf"\b{pattern}", words, text, flags=re.IGNORECASE)
     return text
@@ -288,7 +291,7 @@ def _clean(text: str) -> str:
     text = re.sub(r"[()\[\]{}|]", ", ", text)
     text = re.sub("[—−]", "–", text).replace("...", "…")
     text = re.sub(r"[^а-яё+!,.:;?–…\s-]", " ", text)
-    text = re.sub(rf"\+(?![{_VOWELS}])", " ", text)
+    text = re.sub(rf"\+(?![{VOWELS}])", "", text)
     text = re.sub(r"(?<![а-яё])-+|-+(?![а-яё+])", " ", text)
     text = re.sub(r"\s+", " ", text)
     text = re.sub(r" (?=[,.:;!?…])", "", text)

@@ -1,7 +1,7 @@
 """From a list of lines, pauses and effects to one MP3."""
 
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,12 +39,16 @@ Item = Line | Pause | Effect
 
 
 def record(
-    items: Sequence[Item], say: Say, path: Path, report: Callable[[int, int], None]
+    items: Sequence[Item],
+    say: Say,
+    path: Path,
+    report: Callable[[int, int], None],
+    own_stress: Mapping[str, str] | None = None,
 ) -> float:
     """Speak and mix the items into an MP3 and return its length in seconds.
 
-    report gets the number of finished lines and of all lines. The file is written sound by sound,
-    so a long track never is in memory as a whole.
+    report gets the number of finished lines and of all lines; own_stress goes to text.prepare. The
+    file is written sound by sound, so a long track never is in memory as a whole.
     """
     samples = 0
     with soundfile.SoundFile(
@@ -57,14 +61,17 @@ def record(
         compression_level=MP3_LEVEL,
         bitrate_mode="CONSTANT",
     ) as file:
-        for sound in _sounds(items, say, report):
+        for sound in _sounds(items, say, report, own_stress):
             file.write(sound)
             samples += len(sound)
     return samples / SAMPLE_RATE
 
 
 def _sounds(
-    items: Sequence[Item], say: Say, report: Callable[[int, int], None]
+    items: Sequence[Item],
+    say: Say,
+    report: Callable[[int, int], None],
+    own_stress: Mapping[str, str] | None,
 ) -> Iterator[np.ndarray]:
     total = sum(isinstance(item, Line) for item in items)
     done = skipped = 0
@@ -76,7 +83,7 @@ def _sounds(
             yield make_effect(item, SAMPLE_RATE)
             continue
         report(done, total)
-        for index, piece in enumerate(prepare(item.text)):
+        for index, piece in enumerate(prepare(item.text, own_stress)):
             try:
                 audio = say(piece, item.voice)
             except Exception:

@@ -4,7 +4,7 @@ A stage changes the state only when it has succeeded. The worker saves the state
 a retry goes on with the stage that failed and finds the rolls of the earlier ones in place.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from random import Random
@@ -57,6 +57,7 @@ class Tools:
 
     provider: Callable[[], Provider]  # created on demand: a missing key fails only an LLM stage
     instructions: Instructions  # from the admin
+    own_stress: Mapping[str, str]  # from the admin, see speech.stress
     rng: Random
     directory: Path  # files of the session
     models_dir: Path
@@ -80,6 +81,11 @@ def is_story_unfinished(state: SessionState) -> bool:
     """Whether the story options still change anything; the audio stage does not use them."""
     stage = next_stage(state)
     return stage is not None and stage.name != AUDIO_STAGE
+
+
+def voice_again(state: SessionState) -> None:
+    """Prepare a finished game for a new recording. Stages that are newer than the game stay out."""
+    state.completed = [s.name for s in planned_stages(state) if s.name != AUDIO_STAGE]
 
 
 def planned_stages(state: SessionState) -> list[Stage]:
@@ -305,6 +311,7 @@ def _record_track(state: SessionState, tools: Tools) -> None:
                 say,
                 part,
                 lambda done, total: tools.report(f"{done} из {total}"),
+                tools.own_stress,
             )
         part.replace(tools.directory / AUDIO_FILE)
     finally:

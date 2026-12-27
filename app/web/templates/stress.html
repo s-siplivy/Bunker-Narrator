@@ -1,0 +1,12 @@
+{% extends "_admin.html" %}
+{% block title %}Ударения{% endblock %}
+{% block page %}
+<p class="muted">Если в озвучке слышно неверное ударение, добавьте слово сюда: по одному в строке, плюс перед ударной гласной. Каждая форма слова пишется отдельно: «кл+апан», «кл+апаны».</p>
+<form class="card" method="post" action="/admin/stress">
+  <label>Слова
+    <textarea name="words" rows="12" maxlength="{{ max_length }}" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="кл+апан&#10;кл+апаны">{{ words }}</textarea>
+  </label>
+  <p class="muted">Список действует со следующей озвучки. Готовую игру можно озвучить заново на её странице. Не добавляйте слова, у которых ударение зависит от смысла, как «з+амок» и «зам+ок»: слово из списка всегда читается одинаково.</p>
+  <button>Сохранить</button>
+</form>
+{% endblock %}

@@ -10,6 +10,12 @@
 {% endif %}
 {% endfor %}
 {% endmacro %}
+{% macro voice_again(label) %}
+<form method="post" action="/sessions/{{ session.id }}/voice">
+  <p class="muted">Текст и броски не изменятся. Неверное ударение {% if user.is_admin %}можно исправить в <a href="/admin/stress">настройках</a>{% else %}может исправить администратор{% endif %}.</p>
+  <button class="secondary">{{ label }}</button>
+</form>
+{% endmacro %}
 {% block content %}
 <h1>Игра {{ session.id }}</h1>
 {% if state.audio_file %}
@@ -17,7 +23,10 @@
 <section class="card">
   <audio controls preload="metadata" src="{{ audio }}"></audio>
   <p><a class="button" href="{{ audio }}" download>Скачать MP3</a></p>
+  {{ voice_again("Озвучить заново") }}
 </section>
+{% else %}
+<section class="card">{{ voice_again("Озвучить") }}</section>
 {% endif %}
 <details class="card">
   <summary>Катастрофа, бункер и команды</summary>

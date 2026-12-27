@@ -275,10 +275,10 @@ def test_delete_while_the_worker_is_on_it(
             raise UnavailableError
         return complete(self, request)
 
-    def speak(items, say, path, report) -> float:
+    def speak(items, say, path, report, own_stress) -> float:
         path.write_bytes(b"half")
         delete()
-        return record(items, say, path, report)
+        return record(items, say, path, report, own_stress)
 
     if moment == "recognition":
         admin.post("/sessions", files=files(main=1))

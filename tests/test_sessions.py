@@ -170,7 +170,7 @@ def test_failed_audio_is_retried_without_the_llm(
     send(client, review_form(start(client)) | {"tone": "epic"}, "confirm")
     reports = []
 
-    def fail(items, say, path, report) -> None:
+    def fail(items, say, path, report, own_stress) -> None:
         path.write_bytes(b"half")
         report(12, 60)
         reports.append(client.get("/sessions/1").text)
