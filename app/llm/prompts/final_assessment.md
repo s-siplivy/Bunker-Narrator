@@ -30,13 +30,11 @@ Every card has a `kind`: "personal" belongs to its owner, "item" is a thing that
 - The cards of an average group alone, without `inventory` and `consequences`, add up to about plus
   ten, those of useful, healthy people to about plus thirty, and those of useless or sick people to
   less than zero. Do not even this out. `inventory` and `consequences` come on top.
-- `reason`: a short Russian phrase of two to five words for the listeners that names the card and its
-  effect, for example "инженер запускает старый шлюз". They hear it in a list after the words "Что
-  помогает" or "Что мешает", so do not start with "помогает" or "мешает". No numbers in it.
+- `reason`: a short Russian phrase of two to five words for the players that names the card and its
+  effect, for example "инженер запускает старый шлюз". They read it next to its value, so do not
+  start with "помогает" or "мешает". No numbers in it.
   Name a person only for a "personal" card. For an "item" or a "damage" name the thing or the damage
   itself, never who owns or used it, because that person may be dead: "крепкая верёвка помогает на
   перевале".
-
-$speech
 
 $admin_instructions

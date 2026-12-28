@@ -65,7 +65,7 @@ Imports only go down: `web -> pipeline -> game / llm / speech -> core`.
 - Rolls are saved before any story is written, so a story cannot change an outcome.
 - The reward and the consequence of an event are fixed before its roll and count only later.
 - Every card above the threshold in `app/game/settings.py` counts and is on the result page. The
-  track names the strongest and tells the rest as one sum; the writer gets those that are named.
+  track tells only the chance and the total of all cards; the writer gets the strongest cards.
 - Only the introduction of an event is heard before its roll: it must not hint at the result. The
   narrator has the last line of an event.
 - Players use custom cards: never hard-code a list of cards or their effects. Only the demo provider

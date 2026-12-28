@@ -115,21 +115,16 @@ def split_modifiers(result: CheckResult) -> tuple[list[Modifier], list[Modifier]
     return [m for m in ranked if m.value > 0], [m for m in ranked if m.value < 0]
 
 
-def named_modifiers(
-    result: CheckResult, limit: int
-) -> tuple[list[Modifier], list[Modifier], list[Modifier]]:
-    """Return what helps and what harms, as far as the listeners hear it by name, and the rest.
+def named_modifiers(result: CheckResult, limit: int) -> tuple[list[Modifier], list[Modifier]]:
+    """Return what helps and what harms, as far as the writer of the story is told.
 
-    The strongest are named, on both sides at least one. A rest of one is not worth a sum, so it is
-    named too.
+    These are the strongest, on both sides at least one.
     """
     helps, harms = split_modifiers(result)
-    if len(result.modifiers) <= limit + 1:
-        return helps, harms, []
     first = [*helps[:1], *harms[:1]]
     others = sorted([*helps[1:], *harms[1:]], key=lambda m: -abs(m.value))
-    named, rest = first + others[: limit - len(first)], others[limit - len(first) :]
-    return [m for m in named if m.value > 0], [m for m in named if m.value < 0], rest
+    named = first + others[: limit - len(first)]
+    return [m for m in named if m.value > 0], [m for m in named if m.value < 0]
 
 
 def _bunker(

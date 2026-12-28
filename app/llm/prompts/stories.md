@@ -44,9 +44,10 @@ $tone
 - Never contradict a card or an earlier event. Cards can colour the story, but they do not change
   the results.
 - `reasons` of an event are the cards, things and earlier damage that changed its chance most: each
-  one "helps" or "harms", the strongest first. The listeners hear them just before the roll. The
-  story must not contradict them: what helps is no hindrance, and what harms is no help. A helping
-  card can still be not enough. You need not mention all of them.
+  one "helps" or "harms", the strongest first. The listeners hear only the chance and what all
+  cards change together, so a card becomes known to them when the story shows it at work. You need
+  not mention all of them. The story must not contradict them: what helps is no hindrance, and what
+  harms is no help. A helping card can still be not enough.
 
 ## Characters and things
 
@@ -61,8 +62,9 @@ $tone
 ## What the listeners hear
 
 For every event: a system voice says its number, the `time` and the `title`; then comes your
-`introduction`; then the system voice says the chance, the reasons, the roll and the result; then
-come your `lines`; then the system voice says lives, deaths, rewards and consequences.
+`introduction`; then the system voice says the chance, the total effect of the cards, the roll and
+the result; then come your `lines`; then the system voice says lives, deaths, rewards and
+consequences.
 
 Return one entry in `events` for every event of the data, in the same order, with the same
 `event_id`.

@@ -228,66 +228,29 @@ def test_success_changes_nothing_and_the_last_death_ends_the_bunker() -> None:
         ({"chance": 0}, "ноль процентов. Успех невозможен."),
         ({"chance": 1}, "один процент. Нужно выбросить единицу."),
         ({"chance": 100}, "сто процентов. Успех обеспечен."),
-        (
-            {"base_chance": 80, "modifiers_total": 35, "chance": 95},
-            "Все карты вместе дают предел: плюс тридцать пять. Выше шанс быть не может.",
-        ),
-        ({"base_chance": 20, "modifiers_total": -35, "chance": 5}, "Ниже шанс быть не может."),
     ],
 )
 def test_chance(values: dict[str, int], expected: str) -> None:
     assert expected in spoken(game(bunker(event(**values))))
 
 
-def modifiers(*values: int) -> list[Modifier]:
-    return [
-        Modifier(source_id=str(number), value=value, reason=f"карта {abs(value)}.")
-        for number, value in enumerate(values)
-    ]
-
-
+@pytest.mark.parametrize("length", LENGTHS)
 @pytest.mark.parametrize(
-    ("length", "values", "expected"),
+    ("values", "total", "expected"),
     [
-        (
-            "detailed",
-            (4, -8, 15, -20, 6),
-            "Что помогает: карта 15, плюс пятнадцать; карта 6, плюс шесть; карта 4, плюс четыре."
-            " Что мешает: карта 20, минус двадцать; карта 8, минус восемь. Нужно",
-        ),
-        (
-            "normal",
-            (4, -8, 15, -20, 6),
-            "Карта 15: плюс пятнадцать. Что мешает: карта 20, минус двадцать; карта 8, минус"
-            " восемь. Остальные карты вместе: плюс десять.",
-        ),
-        # The strongest on both sides, even if others are stronger.
-        (
-            "brief",
-            (4, -20, -9, -8),
-            "Карта 4: плюс четыре. Карта 20: минус двадцать. Остальные карты вместе: минус"
-            " семнадцать.",
-        ),
-        ("brief", (9, 7, -8, 8), "Остальные карты вместе: плюс пятнадцать."),
-        ("brief", (9, 8, 7, 5, -5, -7), "Карта 9: плюс девять. Карта 7: минус семь."),
-        ("normal", (9, 8, -7, 5, -5), "Остальные карты вместе ничего не меняют."),
-        # One card is not worth a sum.
-        ("brief", (9, 7, 5), "Что помогает: карта 9, плюс девять; карта 7, плюс семь; карта 5,"),
+        ((15, -20, 6, 9), 10, "шестьдесят процентов. Карты вместе: плюс десять."),
+        ((-20, -20, -10, -8), -45, "Карты вместе: минус сорок пять."),  # the limited total
+        ((8, -8), 0, "Карты ничего не меняют."),
+        ((), 0, "шестьдесят процентов."),
     ],
 )
-def test_the_strongest_cards_are_named(length: str, values: tuple, expected: str) -> None:
-    result = event(modifiers=modifiers(*values), modifiers_total=sum(values))
-    text = spoken(game(bunker(result), length=length))
-    assert expected in text
-    assert "предел" not in text
-
-
-@pytest.mark.parametrize("length", LENGTHS)
-def test_capped_cards_are_explained(length: str) -> None:
-    result = event(modifiers=modifiers(-20, -20, -10, -8), modifiers_total=-45, chance=5)
-    text = spoken(game(bunker(result), length=length))
-    assert "Все карты вместе дают предел: минус сорок пять." in text
-    assert ("Нужно выбросить" in text) == (length == "detailed")
+def test_cards_are_told_as_one_total(length: str, values: tuple, total: int, expected: str) -> None:
+    cards = [Modifier(source_id="c", value=value, reason="верёвка") for value in values]
+    result = event(modifiers=cards, modifiers_total=total)
+    [line] = [x for x in heard(game(bunker(result), length=length)) if "Шанс успеха" in x]
+    assert expected in line and "верёвка" not in line
+    assert ("Карты" in line) == bool(values)
+    assert ("Нужно выбросить" in line) == (length == "detailed")
 
 
 def test_brief_track_has_fewer_fixed_parts() -> None:

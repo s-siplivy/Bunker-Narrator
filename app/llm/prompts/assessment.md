@@ -41,9 +41,9 @@ a possible consequence of a failure.
   than zero. Do not even this out. Rewards and consequences come on top.
 - The same card can help in one event and harm in another. A profession helps only where its
   knowledge really applies.
-- `reason`: a short Russian phrase of two to five words for the listeners that names the card and its
-  effect, for example "хирург быстро останавливает кровь". They hear it in a list after the words
-  "Что помогает" or "Что мешает", so do not start with "помогает" or "мешает". No numbers in it.
+- `reason`: a short Russian phrase of two to five words for the players that names the card and its
+  effect, for example "хирург быстро останавливает кровь". They read it next to its value, so do not
+  start with "помогает" or "мешает". No numbers in it.
   Name a person only for a "personal" card. For the other kinds name the thing, the ability or the
   damage itself, never who owns or uses it, because it can outlive that person: "крепкий засов
   удерживает дверь".
@@ -60,7 +60,5 @@ it out there.
 ## Answer
 
 Return one entry in `events` for every event of the data, in the same order.
-
-$speech
 
 $admin_instructions

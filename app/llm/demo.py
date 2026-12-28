@@ -332,7 +332,7 @@ def _modifiers(
         else:
             continue
         value = max(-data.modifier_limit, min(data.modifier_limit, value))
-        # A second flashlight does not help, and the same words twice sound like a mistake.
+        # A second flashlight does not help, and the same words twice look like a mistake.
         if abs(value) > data.ignored_effect and reason not in (m.reason for m in modifiers):
             modifiers.append(ModifierAnswer(source_id=card.id, reason=reason, value=value))
     return modifiers

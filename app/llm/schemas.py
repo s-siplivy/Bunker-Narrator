@@ -212,7 +212,7 @@ class StoryCharacter(BaseModel):
 
 
 class StoryReason(BaseModel):
-    """A card that changed the chance, as the listeners heard it."""
+    """A card that changed the chance."""
 
     text: str
     effect: Literal["helps", "harms"]

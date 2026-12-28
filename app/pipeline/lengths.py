@@ -1,8 +1,9 @@
 """How long the finished track should be.
 
 Measured with real speech and the default rules: a word of the story takes 0.43 seconds.
-The rest of an event (title, chance, cards, roll, effects, pauses) takes about 25 seconds in a brief
-track, 33 in a normal one and 45 in a detailed one, so the story gets what is left.
+The rest of an event (title, chance, roll, effects, pauses) takes about 19 seconds in a brief track,
+25 in a normal one and 30 in a detailed one, so the story gets what is left. The budgets are older:
+they were chosen when the cards were still named aloud, which took 6, 8 and 15 seconds more.
 """
 
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ class Length:
     max_event_words: int
     description_words: int
     introduction_words: int  # the description plus what has happened before
-    named_cards: int  # told by name for one event; the rest is told as a sum
+    named_cards: int  # the strongest of one event, for the writer of the story
     tells_range: bool = True  # "Нужно выбросить от одного до ..."; it only repeats the chance
     # Short pauses, no numbers of events, and the transition sound only between the chapters.
     is_terse: bool = False
