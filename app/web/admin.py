@@ -15,7 +15,15 @@ from app.game.settings import GameSettings
 from app.llm.cache import cache_size, clear_cache
 from app.llm.errors import LlmError
 from app.llm.prices import KNOWN_PRICES, PRICES_DATE, Price, find_price
-from app.llm.settings import SECTION, SERVICES, LlmSettings, create_provider
+from app.llm.settings import (
+    CHEAPER_KINDS,
+    SECTION,
+    SERVICES,
+    STORIES,
+    LlmSettings,
+    choose_model,
+    create_provider,
+)
 from app.llm.stages import check_connection
 from app.pipeline.lengths import LENGTHS
 from app.pipeline.settings import (
@@ -30,7 +38,7 @@ from app.web.auth import AdminUser
 from app.web.forms import UploadForm
 from app.web.sessions import STATUS_LABELS
 from app.web.templating import templates
-from app.web.usage import sum_up
+from app.web.usage import KIND_LABELS, sum_up
 
 router = APIRouter(prefix="/admin")
 
@@ -40,12 +48,9 @@ SAVED = "Сохранено."
 LLM_NOTICES = {
     "1": SAVED,
     "cache": "Кэш очищен.",
-    "tested": f"{SAVED} Связь есть, модель отвечает.",
+    "tested": f"{SAVED} Связь есть, все выбранные модели отвечают.",
 }
-LLM_ERRORS = {
-    error.__name__: f"Сохранено, но проверка не прошла. {error.message}"
-    for error in (LlmError, *LlmError.__subclasses__())
-}
+LLM_ERRORS = {error.__name__: error.message for error in (LlmError, *LlmError.__subclasses__())}
 INSTRUCTION_LABELS = {
     "events": "События",
     "assessment": "Оценка карт, в том числе в финале",
@@ -64,24 +69,39 @@ class LlmForm(BaseModel):
 
     provider: str = ""
     claude_model: str = ""
+    claude_recognition: str = ""
+    claude_events: str = ""
+    claude_assessment: str = ""
     claude_key: SecretStr = SecretStr("")
     claude_forget: str = ""
     openai_model: str = ""
+    openai_recognition: str = ""
+    openai_events: str = ""
+    openai_assessment: str = ""
     openai_key: SecretStr = SecretStr("")
     openai_forget: str = ""
     gemini_model: str = ""
+    gemini_recognition: str = ""
+    gemini_events: str = ""
+    gemini_assessment: str = ""
     gemini_key: SecretStr = SecretStr("")
     gemini_forget: str = ""
 
 
 @router.get("/llm")
-def llm_page(request: Request, user: AdminUser, saved: str = "", failed: str = "") -> Response:
-    """Show the LLM settings."""
+def llm_page(
+    request: Request, user: AdminUser, saved: str = "", failed: str = "", kind: str = ""
+) -> Response:
+    """Show the LLM settings. failed and kind tell which error the test met with which model."""
+    error = ""
+    if failed in LLM_ERRORS:
+        model = choose_model(_load(request, SECTION, LlmSettings), kind)
+        error = f"Сохранено, но проверка не прошла ({model}). {LLM_ERRORS[failed]}"
     return _llm_page(
         request,
         user,
         notice=LLM_NOTICES.get(saved, ""),
-        error=LLM_ERRORS.get(failed, ""),
+        error=error,
         prices_notice=SAVED if saved == "prices" else "",
     )
 
@@ -96,20 +116,25 @@ def save_llm(request: Request, user: AdminUser, form: Annotated[LlmForm, Form()]
 
 @router.post("/llm/test")
 def test_llm(request: Request, user: AdminUser, form: Annotated[LlmForm, Form()]) -> Response:
-    """Save the LLM settings, then send one tiny request with them and show the result."""
+    """Save the LLM settings, then send one tiny request to every model they use."""
     if error := _store_llm(request, form):
         return _llm_page(request, user, error=error)
     settings = _load(request, SECTION, LlmSettings)
-    try:
-        check_connection(create_provider(settings, TEST_TIMEOUT))
-    except LlmError as error:
-        return RedirectResponse(f"/admin/llm?failed={type(error).__name__}", status_code=303)
+    kinds = {choose_model(settings, kind): kind for kind in (STORIES, *CHEAPER_KINDS)}
+    for kind in kinds.values():
+        try:
+            check_connection(create_provider(settings, kind, TEST_TIMEOUT))
+        except LlmError as error:
+            address = f"/admin/llm?failed={type(error).__name__}&kind={kind}"
+            return RedirectResponse(address, status_code=303)
     return RedirectResponse("/admin/llm?saved=tested", status_code=303)
 
 
 def _store_llm(request: Request, form: LlmForm) -> str:
     """Save the form; an empty key field keeps the saved key. Returns an error in Russian."""
-    changes: dict[str, object] = {"provider": form.provider}
+    keys = [f"{name}_{kind}" for name in SERVICES for kind in CHEAPER_KINDS]
+    stage_models = {key: model for key in keys if (model := getattr(form, key).strip())}
+    changes: dict[str, object] = {"provider": form.provider, "stage_models": stage_models}
     for name, service in SERVICES.items():
         changes[f"{name}_model"] = getattr(form, f"{name}_model").strip() or service.models[0]
         key = getattr(form, f"{name}_key").get_secret_value().strip()
@@ -170,7 +195,8 @@ def _priced_models(settings: LlmSettings) -> list[str]:
 
 
 def _service_models(settings: LlmSettings) -> list[str]:
-    return [getattr(settings, f"{name}_model") for name in SERVICES]
+    main_models = [getattr(settings, f"{name}_model") for name in SERVICES]
+    return [*main_models, *settings.stage_models.values()]
 
 
 def _sent_prices(form: UploadForm, model: str) -> dict[str, str]:
@@ -314,11 +340,14 @@ def _llm_page(
             "label": service.label,
             "models": service.models,
             "model": getattr(settings, f"{name}_model"),
+            "stage_models": {
+                kind: settings.stage_models.get(f"{name}_{kind}", "") for kind in CHEAPER_KINDS
+            },
             "has_key": bool(getattr(settings, f"{name}_key").get_secret_value()),
         }
         for name, service in SERVICES.items()
     ]
-    chosen_model = getattr(settings, f"{settings.provider}_model", "")
+    chosen_models = {choose_model(settings, kind) for kind in (STORIES, *CHEAPER_KINDS)}
     prices = []
     for model in _priced_models(settings):
         price = find_price(model, settings.prices)
@@ -328,7 +357,7 @@ def _llm_page(
                 "name": model,
                 "label": f"${fields['input']} / ${fields['output']}" if price else "",
                 "fields": _sent_prices(form, model) if form else fields,
-                "is_chosen": model == chosen_model,
+                "is_chosen": model in chosen_models,
                 "is_of_service": model in _service_models(settings),
                 "has_error": model in bad_prices,
             }
@@ -339,6 +368,7 @@ def _llm_page(
         "price_labels": PRICE_LABELS,
         "provider": settings.provider,
         "services": services,
+        "kind_labels": KIND_LABELS,
         "cached_answers": cached_answers,
         "cached_bytes": cached_bytes,
         "notice": notice,

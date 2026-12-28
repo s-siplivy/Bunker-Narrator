@@ -67,7 +67,8 @@ class ClaudeProvider:
                     "format": {"type": "json_schema", "schema": request.answer_schema},
                 },
                 # Another Claude model may answer a declined request. Not for every category of
-                # refusal, so a refusal can still come back.
+                # refusal, so a refusal can still come back. Haiku 5.5 has no fallback model: there
+                # "default" is accepted and changes nothing.
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             )
