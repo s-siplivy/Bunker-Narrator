@@ -43,7 +43,7 @@ a possible consequence of a failure.
   knowledge really applies.
 - `reason`: a short Russian phrase of two to five words for the players that names the card and its
   effect, for example "хирург быстро останавливает кровь". They read it next to its value, so do not
-  start with "помогает" or "мешает". No numbers in it.
+  start with "помогает" or "мешает". No numbers in it. Always write the letter "ё".
   Name a person only for a "personal" card. For the other kinds name the thing, the ability or the
   damage itself, never who owns or uses it, because it can outlive that person: "крепкий засов
   удерживает дверь".

@@ -28,6 +28,6 @@ MIN_EVENT_WORDS = 12
 LENGTHS = {
     "brief": Length("Короткая, 4–7 минут", 130, 25, 10, 14, 2, tells_range=False, is_terse=True),
     "normal": Length("Обычная, 7–10 минут", 205, 60, 16, 24, 3, tells_range=False),
-    "detailed": Length("Подробная, около 15 минут", 600, 150, 32, 40, 8),
+    "detailed": Length("Подробная, 10–15 минут", 600, 150, 32, 40, 8),
 }
 DEFAULT_LENGTH = "normal"

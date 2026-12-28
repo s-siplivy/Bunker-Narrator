@@ -119,7 +119,7 @@ def _chance(result: CheckResult, tells_range: bool) -> str:
     if result.modifiers_total:
         sentences.append(f"Карты вместе: {_signed(result.modifiers_total)}.")
     elif result.modifiers:
-        sentences.append("Карты ничего не меняют.")
+        sentences.append("Карты вместе ничего не меняют.")
 
     # Critical successes lie below the chance and critical failures above it, see GameSettings.
     if result.chance == 0:
