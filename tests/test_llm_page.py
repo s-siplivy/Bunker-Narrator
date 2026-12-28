@@ -96,7 +96,8 @@ def test_models_of_stages(admin: TestClient) -> None:
     config = load_config()
     with db.connect(config.db_path) as conn:
         conn.execute("INSERT INTO settings VALUES (?, 'claude_model', '\"main\"')", (SECTION,))
-    assert [choose_model(saved(), kind) for kind in kinds] == ["claude-haiku-5-5"] + ["main"] * 3
+    defaults = ["claude-haiku-5-5", "claude-sonnet-5-6", "main", "main"]
+    assert [choose_model(saved(), kind) for kind in kinds] == defaults
     assert 'name="claude_recognition" value="claude-haiku-5-5"' in admin.get("/admin/llm").text
 
     form = {"provider": "claude", "claude_model": "main", "openai_events": "other"}

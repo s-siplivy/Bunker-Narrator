@@ -61,7 +61,10 @@ class LlmSettings(BaseModel):
     gemini_model: str = SERVICES["gemini"].models[0]
     gemini_key: Key = SecretStr("")
     # By "<service>_<kind>". A kind that is not here uses the main model of the service.
-    stage_models: dict[str, str] = {"claude_recognition": "claude-haiku-5-5"}
+    stage_models: dict[str, str] = {
+        "claude_recognition": "claude-haiku-5-5",
+        "claude_events": "claude-sonnet-5-6",
+    }
     prices: dict[str, Price] = {}  # by model, only where they differ from KNOWN_PRICES
 
 

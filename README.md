@@ -38,8 +38,8 @@ to the base chance and rolls from 1 to 100. An effect of 3 points or less does n
 
 - "Нейросеть": LLM service, models and keys, the prices of the models per million tokens, and the
   cache of recognised photos. Photos, events and card assessment may each use another, cheaper model
-  of the service; Claude reads photos with Haiku 5.5 by default. The page of a game shows its tokens
-  and what they cost by these prices.
+  of the service; by default Claude reads photos with Haiku 5.5 and invents events with Sonnet 5.6.
+  The page of a game shows its tokens and what they cost by these prices.
 - Extra instructions for events, assessment and stories. Every stage uses those that are saved when it
   starts, so they also reach a game that is already running.
 - "Ударения": words that the voice stresses wrongly, one per line, with "+" before the stressed vowel
