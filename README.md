@@ -18,6 +18,8 @@ tested there under emulation. Not tried yet: the speed on a real Raspberry Pi, a
    can be closed. If a stage fails, the page offers to continue from it, with the same dice rolls.
 4. Listen to the MP3 on the page or download it. The text is below it. "Итоги" tells who survived and
    how it ended; it is closed, so nobody sees the end by accident.
+   "Скачать страницу" saves the results as one HTML file with the MP3 inside. It works offline and can
+   be sent to people who have no access to the app; photos, costs and user names are not in it.
 
 ## How an event is decided
 

@@ -1,11 +1,14 @@
 """A game in the browser: photos, review, generation, errors, restarts and access rights."""
 
 import json
+import re
+from base64 import b64decode
 from contextlib import contextmanager
 from io import BytesIO
 from random import Random
 from threading import Event
 from time import sleep
+from urllib.parse import unquote
 
 import pytest
 import soundfile
@@ -17,6 +20,7 @@ from app.core.security import hash_password
 from app.core.sessions import Status, save_session
 from app.llm.demo import DemoProvider
 from app.llm.errors import UnavailableError
+from app.llm.provider import Usage
 from app.llm.schemas import (
     AssessmentInput,
     ChapterInput,
@@ -28,6 +32,7 @@ from app.main import create_app
 from app.pipeline.chapters import named_modifiers
 from app.pipeline.lengths import LENGTHS
 from app.pipeline.state import SessionState
+from app.pipeline.usage import save_usage
 from app.pipeline.worker import Worker
 from app.speech.errors import SpeechError
 from app.web.sessions import _add_photos
@@ -243,6 +248,40 @@ def test_player_gets_the_mp3_in_ranges(client: TestClient) -> None:
     assert "default-src 'self'" in part.headers["content-security-policy"]
 
 
+def test_page_to_share_needs_no_server(client: TestClient, data_dir) -> None:
+    form = review_form(start(client)) | {"main.1.name": "<script>alert(1)</script>"}
+    send(client, form, "confirm")
+    address = "/sessions/1/page.html"
+    assert client.get(address).status_code == 404  # not finished
+    work(client)
+    with db.connect(load_config().db_path) as conn:
+        save_usage(conn, 1, "events", Usage("some-model", 100, 0, 0, 20), None)
+
+    result = client.get("/sessions/1").text
+    assert f'href="{address}"' in result and "Анна" in result and "Токены" in result
+    answer = client.get(address)
+    disposition = answer.headers["content-disposition"]
+    assert disposition.startswith("attachment") and "Бункер, игра 1.html" in unquote(disposition)
+    page = answer.text
+    recording = data_dir / "sessions" / "1" / stored()[1].audio_file
+    [audio] = re.findall(r'<audio controls src="data:audio/mpeg;base64,([^"]+)">', page)
+    assert b64decode(audio) == recording.read_bytes()
+    links = re.findall(r'\b(?:src|href|action)="([^"]*)"', page)
+    assert all(link.startswith(("data:", "#event-")) for link in links)
+    assert not re.search(r"<(script|link|form|img)|url\(|@import|/sessions/", page)
+    assert "&lt;script&gt;alert(1)" in page
+    assert "Анна" not in page and "Токены" not in page
+    # The game itself is the same on both pages.
+    game = result[result.index('<details class="card summary">') : result.index("<h2>Фото</h2>")]
+    assert game.rpartition("<section")[0].strip() in page
+
+    client.post("/sessions/1/voice")
+    assert client.get(address).text == page  # readable while it is voiced again
+    recording.unlink()
+    page = client.get(address).text
+    assert "<audio" not in page and "Эпилог" in page
+
+
 @pytest.mark.parametrize(
     ("error", "shown"),
     [(SpeechError("Нет голоса."), "Нет голоса."), (RuntimeError("secret"), "Внутренняя ошибка")],
@@ -298,6 +337,8 @@ def test_session_of_an_older_version(client: TestClient) -> None:
     assert page.status_code == 200 and "Эпилог" in page.text and "<audio" not in page.text
     assert state["main_events"][0]["description"] in page.text  # instead of the introduction
     assert client.get("/sessions/1/story.mp3").status_code == 404
+    assert "/sessions/1/page.html" in page.text
+    assert "<audio" not in client.get("/sessions/1/page.html").text
 
 
 # --- Errors and restarts
@@ -796,7 +837,7 @@ def test_users_see_only_their_own_sessions(client: TestClient) -> None:
 
     before = stored()
     assert "Игра 1" not in other.get("/").text
-    for path in ("/sessions/1", photo, f"{photo}?small=1", audio):
+    for path in ("/sessions/1", photo, f"{photo}?small=1", audio, "/sessions/1/page.html"):
         assert other.get(path).status_code == 404
     for path in ("review", "retry", "edit"):
         assert other.post(f"/sessions/1/{path}", data={"action": "save"}).status_code == 404

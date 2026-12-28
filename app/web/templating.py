@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 WEB_DIR = Path(__file__).parent
 
@@ -27,7 +28,13 @@ def _static_url(name: str) -> str:
     return f"/static/{name}?v={version}"
 
 
+def _inline_css() -> Markup:
+    """Return our own style sheet for a page that has to work without the server."""
+    return Markup((WEB_DIR / "static" / "style.css").read_text(encoding="utf-8"))
+
+
 templates = Jinja2Templates(WEB_DIR / "templates")
 templates.env.filters["plain"] = strip_stress
 templates.env.filters["size"] = format_size
 templates.env.globals["static_url"] = _static_url
+templates.env.globals["inline_css"] = _inline_css

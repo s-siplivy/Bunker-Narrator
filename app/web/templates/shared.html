@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+{# One file for people without access to the app: nothing here may point to the server. #}
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src data:; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Бункер, игра {{ session.id }}</title>
+  <style>{{ inline_css() }}</style>
+</head>
+<body>
+  <main>
+    <h1>Бункер, игра {{ session.id }}</h1>
+    {% if audio %}
+    <section class="card">
+      <audio controls src="data:audio/mpeg;base64,{{ audio }}"></audio>
+    </section>
+    {% endif %}
+    {% include "_game.html" %}
+  </main>
+</body>
+</html>

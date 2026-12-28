@@ -1,23 +1,12 @@
 {% extends "base.html" %}
 {% import "_forms.html" as parts %}
 {% block title %}Игра {{ session.id }}{% endblock %}
-{% macro lines(lines) %}
-{% for line in lines %}
-{% if line.speaker %}
-<p class="speech"><b>{{ line.speaker }}</b> {{ line.text | plain }}</p>
-{% else %}
-<p>{{ line.text | plain }}</p>
-{% endif %}
-{% endfor %}
-{% endmacro %}
 {% macro voice_again(label) %}
 <form class="again" method="post" action="/sessions/{{ session.id }}/voice">
   <p class="muted">Текст и броски не изменятся. Неверное ударение {% if user.is_admin %}можно исправить в <a href="/admin/stress">настройках</a>{% else %}может исправить администратор{% endif %}.</p>
   <button class="secondary small">{{ label }}</button>
 </form>
 {% endmacro %}
-{% macro badge(event) %}<span class="badge {{ event.result.outcome }}">{{ event.outcome }}</span>{% endmacro %}
-{% macro ending(chapter) %}<p class="ending {{ 'good' if chapter.is_good else 'bad' }}">{{ chapter.ending }}</p>{% endmacro %}
 {% block content %}
 <h1>Игра {{ session.id }}</h1>
 {% if state.error %}
@@ -25,102 +14,28 @@
   <p>Новая запись не получилась, осталась прежняя. {{ state.error }}</p>
 </div>
 {% endif %}
-{% if state.audio_file %}
-{% set audio = "/sessions/" ~ session.id ~ "/" ~ state.audio_file %}
 <section class="card">
-  <audio controls preload="metadata" src="{{ audio }}"></audio>
-  <p><a class="button" href="{{ audio }}" download>Скачать MP3</a></p>
+  {% set address = "/sessions/" ~ session.id %}
+  {% if state.audio_file %}
+  <audio controls preload="metadata" src="{{ address }}/{{ state.audio_file }}"></audio>
+  {% endif %}
+  <div class="downloads">
+    {% if state.audio_file %}
+    <a class="button" href="{{ address }}/{{ state.audio_file }}" download>Скачать MP3</a>
+    {% endif %}
+    <a class="button" href="{{ address }}/page.html">Скачать страницу</a>
+  </div>
+  <p class="muted">Страница — это один файл{% if state.audio_file %} с записью внутри{% endif %}. Его можно отправить другим.</p>
   {% if recording %}
   <div id="progress" aria-live="polite">
     <p>Озвучиваю заново{% if progress %}: {{ progress }}{% endif %}…</p>
     <p class="muted">Пока можно слушать прежнюю запись.</p>
   </div>
   {% else %}
-  {{ voice_again("Озвучить заново") }}
+  {{ voice_again("Озвучить заново" if state.audio_file else "Озвучить") }}
   {% endif %}
 </section>
-{% else %}
-<section class="card">{{ voice_again("Озвучить") }}</section>
-{% endif %}
-{# Closed: whoever wants to listen first must not see the end. #}
-<details class="card summary">
-  <summary>Итоги: кто выжил и чем всё кончилось</summary>
-  {% for chapter in chapters %}
-  <h3>{{ chapter.title }}</h3>
-  {{ ending(chapter) }}
-  {% if chapter.facts %}
-  <dl>
-    {% for label, text in chapter.facts %}
-    <dt>{{ label }}</dt>
-    <dd>{{ text | plain }}</dd>
-    {% endfor %}
-  </dl>
-  {% endif %}
-  <ol>
-    {% for event in chapter.events %}
-    <li><a href="#event-{{ event.id }}">{{ event.title | plain }}</a> {{ badge(event) }}{% if event.time %} <span class="muted">{{ event.time }}</span>{% endif %}</li>
-    {% endfor %}
-  </ol>
-  {% endfor %}
-  {% if chapters and chapters[-1].key != "final" %}
-  <h3>Финал</h3>
-  <p class="ending bad">До финала не дошёл ни один бункер.</p>
-  {% endif %}
-</details>
-<details class="card">
-  <summary>Катастрофа, бункер и команды</summary>
-  <h3>Катастрофа</h3>
-  <p class="pre">{{ state.catastrophe }}</p>
-  <h3>Бункер</h3>
-  <p class="pre">{{ state.shelter }}</p>
-  {% for zone, label in zones.items() if zone != "scenario" and state.team(zone).characters %}
-  <h3>{{ label }}</h3>
-  {% for character in state.team(zone).characters %}
-  <p><b>{{ character.name }}</b></p>
-  <ul>{% for card in character.traits %}<li>{{ card.text }}</li>{% endfor %}</ul>
-  {% endfor %}
-  {% endfor %}
-</details>
-{% for chapter in chapters %}
-<section class="chapter">
-  <h2>{{ chapter.title }}</h2>
-  {% if chapter.shelter %}<p class="muted">{{ chapter.shelter | plain }}</p>{% endif %}
-  {% for event in chapter.events %}
-  <article class="card" id="event-{{ event.id }}">
-    <h3>{{ event.title | plain }}</h3>
-    {% if event.time %}<p class="muted">{{ event.time }}{% if chapter.key != "final" %} в бункере{% endif %}</p>{% endif %}
-    <p>{{ event.introduction | plain }}</p>
-    <div class="check-result">
-      <p>Шанс успеха <b>{{ event.result.chance }}%</b> <span class="muted">(база {{ event.result.base_chance }}%, карты {{ event.total }}
-        {%- if event.result.base_chance + event.result.modifiers_total != event.result.chance %}, предел {{ event.result.chance }}%{% endif %})</span></p>
-      {% if event.modifiers %}
-      <details>
-        <summary>Карты: {{ event.modifiers | length }} ({{ event.sides }})</summary>
-        <ul>
-          {% for value, reason in event.modifiers %}
-          <li><b>{{ value }}</b> {{ reason | plain }}</li>
-          {% endfor %}
-        </ul>
-      </details>
-      {% endif %}
-      {% if event.is_capped %}<p class="muted">Все карты вместе дают предел: {{ event.total }}.</p>{% endif %}
-      <p>Выпало <b>{{ event.result.roll }}</b> из 100, {{ event.target }} {{ badge(event) }}</p>
-    </div>
-    {{ lines(event.lines) }}
-    {% if event.changes %}
-    <ul class="changes">{% for kind, text in event.changes %}<li class="{{ kind }}">{{ text | plain }}</li>{% endfor %}</ul>
-    {% endif %}
-  </article>
-  {% endfor %}
-  {{ ending(chapter) }}
-  {% if chapter.epilogue %}
-  <article class="card">
-    <h3>Эпилог</h3>
-    {{ lines(chapter.epilogue) }}
-  </article>
-  {% endif %}
-</section>
-{% endfor %}
+{% include "_game.html" %}
 <section class="card">
   <h2>Фото</h2>
   {% for zone, label in zones.items() if state.photos[zone].files %}
