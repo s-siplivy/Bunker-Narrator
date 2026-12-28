@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from app.llm.schemas import RewardKind
 
-# By topic: the points at the default limit and the reason that the listeners hear.
+# By topic: the points at the default limit and the reason that the result page shows.
 Effects = dict[str, tuple[int, str]]
 
 

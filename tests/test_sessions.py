@@ -110,7 +110,7 @@ def test_lost_game_has_an_epilogue_and_no_final(client: TestClient) -> None:
     assert {line.role for line in state.chapters["main"].epilogue} == {"narrator"}
 
 
-def test_writer_gets_the_reasons_that_are_heard(
+def test_writer_gets_the_strongest_reasons(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent = []
@@ -128,8 +128,8 @@ def test_writer_gets_the_reasons_that_are_heard(
 
     result = stored()[1].simulation.main.events[0]
     reasons = {r.text: r.effect for r in sent[0].events[0].reasons}
-    helps, harms, rest = named_modifiers(result, LENGTHS["brief"].named_cards)
-    assert rest  # the listeners do not hear them by name
+    helps, harms = named_modifiers(result, LENGTHS["brief"].named_cards)
+    assert helps and harms and len(helps + harms) < len(result.modifiers)
     assert reasons == {m.reason: "helps" for m in helps} | {m.reason: "harms" for m in harms}
     assert not sent[0].characters_can_die
 

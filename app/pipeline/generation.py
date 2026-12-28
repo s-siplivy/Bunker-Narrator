@@ -350,7 +350,7 @@ def _story_character(state: SessionState, character: Character) -> StoryCharacte
 
 def _story_event(played: PlayedEvent, length: str) -> StoryEvent:
     result = played.result
-    helps, harms, _ = named_modifiers(result, LENGTHS[length].named_cards)
+    helps, harms = named_modifiers(result, LENGTHS[length].named_cards)
     story = StoryEvent(
         **dict(_brief(played.event)),
         outcome=result.outcome.value,

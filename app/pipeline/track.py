@@ -6,7 +6,7 @@ results. So the audio cannot tell another outcome than the dice.
 
 from collections.abc import Iterator
 
-from app.game.models import CheckResult, EventResult, Modifier, Outcome, RewardKind
+from app.game.models import CheckResult, EventResult, Outcome, RewardKind
 from app.game.settings import GameSettings
 from app.llm.schemas import NARRATOR, StoryLine
 from app.pipeline.chapters import (
@@ -14,10 +14,9 @@ from app.pipeline.chapters import (
     PlayedEvent,
     describe_end,
     describe_time,
-    named_modifiers,
     played_chapters,
 )
-from app.pipeline.lengths import LENGTHS, Length
+from app.pipeline.lengths import LENGTHS
 from app.pipeline.state import SessionState
 from app.speech.effects import Effect
 from app.speech.numbers import PERCENT, cardinal, counted, ordinal, plural
@@ -81,7 +80,7 @@ def _event(state: SessionState, played: PlayedEvent, names: dict[str, str]) -> I
     result = played.result
     meaning, effect = OUTCOMES[result.outcome]
     yield from _narrator(played.introduction)
-    yield from _system(_chance(result, state.settings, LENGTHS[state.length]))
+    yield from _system(_chance(result, LENGTHS[state.length].tells_range))
     yield Effect.DICE
     yield NORMAL
     yield from _system(
@@ -114,23 +113,13 @@ def _range(low: int, high: int) -> str:
     return f"От {cardinal(low, genitive=True)} до {cardinal(high, genitive=True)}"
 
 
-def _chance(result: CheckResult, settings: GameSettings, length: Length) -> str:
-    """Tell the chance, everything that changed it, and what has to be rolled."""
+def _chance(result: CheckResult, tells_range: bool) -> str:
+    """Tell the chance, what all cards change together, and what has to be rolled."""
     sentences = [f"Шанс успеха: {counted(result.chance, PERCENT)}."]
-    helps, harms, rest = named_modifiers(result, length.named_cards)
-    sentences += _reasons("Что помогает", helps) + _reasons("Что мешает", harms)
-    if rest:
-        total = sum(modifier.value for modifier in rest)
-        what = _signed(total) if total else "ничего не меняют"
-        sentences.append(f"Остальные карты вместе{':' if total else ''} {what}.")
-    # Limits are told, otherwise the reasons would not add up to the chance.
-    if sum(modifier.value for modifier in result.modifiers) != result.modifiers_total:
-        sentences.append(f"Все карты вместе дают предел: {_signed(result.modifiers_total)}.")
-    computed = result.base_chance + result.modifiers_total
-    if computed > settings.highest_chance:
-        sentences.append("Выше шанс быть не может.")
-    elif computed < settings.lowest_chance:
-        sentences.append("Ниже шанс быть не может.")
+    if result.modifiers_total:
+        sentences.append(f"Карты вместе: {_signed(result.modifiers_total)}.")
+    elif result.modifiers:
+        sentences.append("Карты ничего не меняют.")
 
     # Critical successes lie below the chance and critical failures above it, see GameSettings.
     if result.chance == 0:
@@ -139,18 +128,9 @@ def _chance(result: CheckResult, settings: GameSettings, length: Length) -> str:
         sentences.append("Успех обеспечен.")
     elif result.chance == 1:
         sentences.append("Нужно выбросить единицу.")
-    elif length.tells_range:
+    elif tells_range:
         sentences.append(f"Нужно выбросить {_range(1, result.chance).lower()}.")
     return " ".join(sentences)
-
-
-def _reasons(title: str, modifiers: list[Modifier]) -> list[str]:
-    """One sentence for all of one side. A single card needs no title: its sign says enough."""
-    texts = [m.reason.strip().rstrip(".,:;!") for m in modifiers]
-    if len(texts) == 1:
-        return [f"{texts[0][:1].upper()}{texts[0][1:]}: {_signed(modifiers[0].value)}."]
-    told = [f"{text}, {_signed(m.value)}" for text, m in zip(texts, modifiers, strict=True)]
-    return [f"{title}: {'; '.join(told)}."] if told else []
 
 
 def _signed(value: int) -> str:
