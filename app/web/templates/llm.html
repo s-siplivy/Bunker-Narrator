@@ -35,7 +35,7 @@
     </datalist>
     <details>
       <summary>Модели для отдельных этапов</summary>
-      <div class="settings">
+      <div class="stage-models">
         {% for kind, model in service.stage_models.items() %}
         <label>{{ kind_labels[kind] }}
           <input name="{{ service.name }}_{{ kind }}" value="{{ model }}" placeholder="Основная модель"
