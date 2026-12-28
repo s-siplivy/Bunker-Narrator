@@ -83,7 +83,7 @@
     <dd class="muted">{{ group.parts }}</dd>
     {% endfor %}
   </dl>
-  <p class="muted">Модель: {{ usage.models | join(", ") }}. Посчитано по ценам на момент игры. Точную сумму показывает сервис.</p>
+  <p class="muted">{{ "Модели" if usage.models | length > 1 else "Модель" }}: {{ usage.models | join(", ") }}. Посчитано по ценам на момент игры. Точную сумму показывает сервис.</p>
 </details>
 {% endif %}
 {% endmacro %}

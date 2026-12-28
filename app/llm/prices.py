@@ -32,7 +32,8 @@ class Price(BaseModel):
 
 # Official standard prices, read on PRICES_DATE from
 #   https://platform.claude.com/docs/en/about-claude/pricing (cache write: 5 minutes;
-#   Haiku 5.5: up to 100,000 input tokens, far more than any request of ours)
+#   Haiku 5.5: up to 100,000 input tokens, so a zone with more than about 25 large photos costs more
+#   than we show)
 #   https://developers.openai.com/api/docs/pricing (up to 272,000 input tokens, cache write: 30 min)
 #   https://aistudio.google.com/docs/pricing (cache writes on Gemini 4 cost 1.25x of the input from
 #   2027-01-12 on)

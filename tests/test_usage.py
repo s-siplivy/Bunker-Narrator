@@ -322,6 +322,7 @@ def test_stages_use_and_report_their_own_models(game: TestClient) -> None:
     for call in calls():
         assert call.usage.model == models.get(call.stage.split("_")[0], OPUS), call.stage
     assert {b["model"] for b in game.bodies} == {OPUS, *models.values()}
+    assert "Модели: claude-haiku-5-5, " in game.get("/sessions/1").text
 
 
 def test_failed_stage_and_its_retry_are_both_paid_for(game: TestClient) -> None:
