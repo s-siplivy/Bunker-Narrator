@@ -2,8 +2,10 @@
 
 import secrets
 import textwrap
+from base64 import b64encode
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
@@ -141,8 +143,7 @@ def session_page(
         context |= {"tones": TONES, "lengths": lengths, "max_wishes": forms.MAX_WISHES}
         return _page(request, user, "failed.html", context)
     progress = request.app.state.worker.progress(session_id)
-    # With a recording the game was complete before; it stays readable while a new one is made.
-    if session.status == Status.DONE or state.audio_file:
+    if _is_finished(session, state):
         context |= {"chapters": describe_game(state), "zones": ZONE_LABELS}
         context |= {"recording": session.status != Status.DONE, "progress": progress}
         return _page(request, user, "result.html", context)
@@ -298,6 +299,35 @@ def audio(request: Request, user: CurrentUser, session_id: Id, name: str) -> Res
         content_disposition_type="inline",
         headers={"Cache-Control": "private, no-cache"},
     )
+
+
+@router.get("/sessions/{session_id}/page.html")
+def shared_page(request: Request, user: CurrentUser, session_id: Id) -> Response:
+    """Download the finished game as one file with the MP3 inside, for people without access."""
+    session = _find(request, user, session_id)
+    state = load_state(session)
+    if not _is_finished(session, state):
+        raise HTTPException(404)
+    path = _config(request).session_dir(session_id) / state.audio_file
+    context = {
+        "session": session,
+        "state": state,
+        "chapters": describe_game(state),
+        "zones": ZONE_LABELS,
+        # The texts are worth sharing even if the recording is gone.
+        "audio": b64encode(path.read_bytes()).decode("ascii") if path.is_file() else "",
+    }
+    name = quote(f"Бункер, игра {session_id}.html")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=utf-8''{name}",
+        "Cache-Control": "private, no-cache",
+    }
+    return templates.TemplateResponse(request, "shared.html", context, headers=headers)
+
+
+def _is_finished(session: Session, state: SessionState) -> bool:
+    """With a recording the game was complete before; it stays readable while it is voiced again."""
+    return session.status == Status.DONE or bool(state.audio_file)
 
 
 def _add_photos(
