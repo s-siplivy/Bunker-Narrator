@@ -110,6 +110,9 @@ There is no hosted CI: run `.\ci.ps1` before you push.
 Once:
 
 1. Copy `.env.example` to `.env` and set `BUNKER_IMAGE`, for example `yourname/bunker-narrator`.
+   If the repository holds other apps too, also set `BUNKER_TAG_PREFIX`, for example
+   `bunker-narrator`: the tags are then `bunker-narrator-0.1.0` and `bunker-narrator` instead of
+   `0.1.0` and `latest`.
 2. Create that repository on Docker Hub. Make it private if the code should stay private: a push to
    a name that does not exist usually creates a public one.
 3. Start Docker Desktop and run `docker login`.
@@ -139,7 +142,8 @@ Then on the Pi:
 
 ```sh
 cd ~/bunker
-nano .env              # set BUNKER_IMAGE; change BUNKER_PORT if 8080 is taken
+nano .env              # set BUNKER_IMAGE, and BUNKER_TAG=<prefix> if you publish with a prefix;
+                       # change BUNKER_PORT if 8080 is taken
 docker login           # only if the Docker Hub repository is private
 docker compose up -d
 docker compose ps      # wait for "healthy", usually less than a minute
@@ -207,9 +211,9 @@ docker image prune -f  # removes the old image; every one takes 1.2 GB
 A game that is being made goes on after the restart. Data stays in the `bunker-data` volume. If
 `compose.example.yml` has changed, copy it to the Pi again as well.
 
-To go back, set `BUNKER_TAG=0.1.0` (the version you want) in `.env` and run `docker compose up -d`. If
-the old version does not work with the newer data, restore the backup. Set `BUNKER_TAG=latest` to
-follow the updates again.
+To go back, set `BUNKER_TAG=0.1.0` (the version you want, with the prefix if you use one) in `.env`
+and run `docker compose up -d`. If the old version does not work with the newer data, restore the
+backup. Set `BUNKER_TAG` to `latest`, or to the prefix alone, to follow the updates again.
 
 ## Back up and restore
 
