@@ -9,7 +9,9 @@ from app.core import db
 from app.core.config import load_config
 from app.core.security import load_secret
 from app.core.settings import load_settings
-from app.llm.settings import SECTION, LlmSettings
+from app.llm.errors import RejectedError
+from app.llm.settings import SECTION, LlmSettings, choose_model
+from app.web import admin as admin_module
 
 SETUP = {"name": "Анна", "password": "correct horse", "repeat": "correct horse"}
 KEY = "sk-ant-secret"
@@ -86,3 +88,40 @@ def test_connection_test(admin: TestClient) -> None:
 
     assert "Связь есть" in page.text and KEY not in page.text
     assert saved().provider == "demo" and saved().claude_key.get_secret_value() == KEY
+
+
+def test_models_of_stages(admin: TestClient) -> None:
+    kinds = ("recognition", "events", "assessment", "stories")
+    # Settings from before the stages had models of their own.
+    config = load_config()
+    with db.connect(config.db_path) as conn:
+        conn.execute("INSERT INTO settings VALUES (?, 'claude_model', '\"main\"')", (SECTION,))
+    assert [choose_model(saved(), kind) for kind in kinds] == ["claude-haiku-5-5"] + ["main"] * 3
+    assert 'name="claude_recognition" value="claude-haiku-5-5"' in admin.get("/admin/llm").text
+
+    form = {"provider": "claude", "claude_model": "main", "openai_events": "other"}
+    page = admin.post("/admin/llm", data=form | {"claude_recognition": "", "claude_events": " e "})
+    assert 'name="claude_recognition" value=""' in page.text
+    assert [choose_model(saved(), kind) for kind in kinds] == ["main", "e", "main", "main"]
+    for model in ("main", "e", "other"):
+        assert f"{model}: цена не задана" in page.text
+
+
+def test_connection_test_asks_every_model_once(
+    admin: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = []
+
+    def check(provider) -> None:
+        asked.append(provider.model)
+        if provider.model == "typo":
+            raise RejectedError
+
+    monkeypatch.setattr(admin_module, "check_connection", check)
+    form = {"provider": "claude", "claude_key": KEY, "claude_model": "main", "openai_events": "x"}
+
+    page = admin.post("/admin/llm/test", data=form | {"claude_recognition": "photos"})
+    assert "Связь есть" in page.text and sorted(asked) == ["main", "photos"]
+
+    page = admin.post("/admin/llm/test", data=form | {"claude_recognition": "typo"})
+    assert "проверка не прошла (typo). Сервис отклонил запрос" in page.text

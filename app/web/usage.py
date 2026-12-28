@@ -2,14 +2,13 @@
 
 from typing import Any
 
-from app.pipeline.usage import Call
+from app.pipeline.usage import Call, stage_kind
 
-# By the first word of a stage name. The final stage assesses the cards of the final event.
-GROUPS = {
-    "Распознавание фото": ("recognition",),
-    "События": ("events",),
-    "Оценка карт": ("assessment", "final"),
-    "Истории": ("story",),
+KIND_LABELS = {
+    "recognition": "Распознавание фото",
+    "events": "События",
+    "assessment": "Оценка карт",
+    "stories": "Истории",
 }
 
 
@@ -18,8 +17,8 @@ def describe_usage(calls: list[Call]) -> dict[str, Any] | None:
     if not calls:
         return None
     groups = []
-    for label, stages in GROUPS.items():
-        if chosen := [call for call in calls if call.stage.split("_")[0] in stages]:
+    for kind, label in KIND_LABELS.items():
+        if chosen := [call for call in calls if stage_kind(call.stage) == kind]:
             groups.append({"label": label, "total": sum_up(chosen), "parts": _parts(chosen)})
     return {
         "total": sum_up(calls),

@@ -5,6 +5,22 @@ from dataclasses import asdict, dataclass
 
 from app.llm.prices import Price, find_price
 from app.llm.provider import Usage
+from app.llm.settings import STORIES
+
+# The kinds of stages by the first word of the stage name. A kind may have a model of its own, see
+# app/llm/settings.py. The final stage assesses the cards of the final event.
+KINDS = {
+    "recognition": "recognition",
+    "events": "events",
+    "assessment": "assessment",
+    "final": "assessment",
+    "story": STORIES,
+}
+
+
+def stage_kind(stage: str) -> str:
+    """Return the kind of a stage by its name."""
+    return KINDS[stage.split("_")[0]]
 
 
 @dataclass(frozen=True)

@@ -31,7 +31,9 @@ class Price(BaseModel):
 
 
 # Official standard prices, read on PRICES_DATE from
-#   https://platform.claude.com/docs/en/about-claude/pricing (cache write: 5 minutes)
+#   https://platform.claude.com/docs/en/about-claude/pricing (cache write: 5 minutes;
+#   Haiku 5.5: up to 100,000 input tokens, so a zone with more than about 25 large photos costs more
+#   than we show)
 #   https://developers.openai.com/api/docs/pricing (up to 272,000 input tokens, cache write: 30 min)
 #   https://aistudio.google.com/docs/pricing (cache writes on Gemini 4 cost 1.25x of the input from
 #   2027-01-12 on)
@@ -47,6 +49,7 @@ KNOWN_PRICES = {
         "claude-sonnet-5-6": (2, 10, 0.1, 2.5),
         "claude-sonnet-5-5": (2, 10, 0.1, 2.5),
         "claude-sonnet-5": (2, 10, 0.2, 2.5),
+        "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125),
         "gpt-6.3-astra": (8, 40, 0.4, 10),
         "gpt-6.2-sol": (2, 10, 0.1, 2.5),
         "gemini-helium": (1.5, 7.5, 0.075, None),

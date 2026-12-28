@@ -48,7 +48,7 @@ from app.pipeline.settings import (
 )
 from app.pipeline.state import SessionState, Zone, load_state
 from app.pipeline.together import run_together
-from app.pipeline.usage import save_usage
+from app.pipeline.usage import save_usage, stage_kind
 from app.speech.errors import SpeechError
 
 logger = logging.getLogger(__name__)
@@ -313,7 +313,7 @@ class Worker:
             except sqlite3.Error:  # not worth losing the answer
                 logger.exception("session %s: the usage of a call was not saved", session.id)
 
-        return create_provider(settings, report=report)
+        return create_provider(settings, stage_kind(stage), report=report)
 
 
 class _StoppedError(Exception):

@@ -247,7 +247,7 @@ def game(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     client.bodies = []
     client.break_answer = lambda request, text: text
 
-    def create(settings: LlmSettings, report: Callable[[Usage], None]) -> Any:
+    def create(settings: LlmSettings, kind: str, report: Callable[[Usage], None]) -> Any:
         asked: list[Request] = []
 
         def handler(sent: httpx2.Request) -> httpx2.Response:
@@ -255,7 +255,8 @@ def game(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
             text = client.break_answer(asked[-1], DemoProvider().complete(asked[-1]))
             return httpx2.Response(200, json=claude(text, input_tokens=1000, output_tokens=500))
 
-        provider = create_provider(settings, transport=httpx2.MockTransport(handler), report=report)
+        transport = httpx2.MockTransport(handler)
+        provider = create_provider(settings, kind, transport=transport, report=report)
         complete = provider.complete
         provider.complete = lambda request: asked.append(request) or complete(request)
         return provider
@@ -307,6 +308,21 @@ def test_bill_of_a_game(game: TestClient) -> None:
     game.post("/sessions/1/delete")
     work(game)
     assert calls() == []
+
+
+def test_stages_use_and_report_their_own_models(game: TestClient) -> None:
+    models = {"recognition": "claude-haiku-5-5", "assessment": "claude-sonnet-5-6"}
+    form = {f"claude_{kind}": model for kind, model in models.items()}
+    game.post("/admin/llm", data={"provider": "claude"} | form)
+    send(game, review_form(start(game)), "confirm")
+    work(game)
+    assert stored()[0] == Status.DONE
+
+    models["final"] = models["assessment"]
+    for call in calls():
+        assert call.usage.model == models.get(call.stage.split("_")[0], OPUS), call.stage
+    assert {b["model"] for b in game.bodies} == {OPUS, *models.values()}
+    assert "Модели: claude-haiku-5-5, " in game.get("/sessions/1").text
 
 
 def test_failed_stage_and_its_retry_are_both_paid_for(game: TestClient) -> None:

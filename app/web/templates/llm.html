@@ -26,13 +26,25 @@
   {% for service in services %}
   <fieldset>
     <legend>{{ service.label }}</legend>
-    <label>Модель
+    <label>Основная модель
       <input name="{{ service.name }}_model" value="{{ service.model }}"
              list="{{ service.name }}-models" autocapitalize="none" spellcheck="false">
     </label>
     <datalist id="{{ service.name }}-models">
       {% for model in service.models %}<option value="{{ model }}">{% endfor %}
     </datalist>
+    <details>
+      <summary>Модели для отдельных этапов</summary>
+      <div class="settings">
+        {% for kind, model in service.stage_models.items() %}
+        <label>{{ kind_labels[kind] }}
+          <input name="{{ service.name }}_{{ kind }}" value="{{ model }}" placeholder="Основная модель"
+                 list="{{ service.name }}-models" autocapitalize="none" spellcheck="false">
+        </label>
+        {% endfor %}
+      </div>
+      <p class="muted">Пустое поле — основная модель, она же всегда пишет истории: там сильная модель важнее всего. Экономить лучше на фото: распознанный текст вы проверяете до продолжения игры. Если модель для фото ошибается или отказывается отвечать, очистите её поле: фото прочитает основная.</p>
+    </details>
     <label>Ключ API
       <input name="{{ service.name }}_key" type="password" autocomplete="new-password"
              placeholder="{{ 'Сохранён (пусто — не менять)' if service.has_key else 'Не задан' }}">
@@ -44,7 +56,7 @@
     {% endif %}
   </fieldset>
   {% endfor %}
-  <p class="muted">Проверка сначала сохранит настройки, а потом отправит выбранному сервису один короткий запрос. Это может занять до минуты.</p>
+  <p class="muted">Проверка сначала сохранит настройки, а потом отправит по одному короткому запросу каждой модели выбранного сервиса, которая нужна для игры. Это может занять пару минут.</p>
   <div class="actions">
     <button class="secondary">Сохранить</button>
     <button formaction="/admin/llm/test" data-wait="Проверяю связь…">Сохранить и проверить связь</button>
