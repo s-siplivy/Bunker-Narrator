@@ -17,11 +17,7 @@ param(
 Push-Location -LiteralPath $RepoRoot
 try {
     Initialize-Venv
-    Invoke-Native $VenvPython @(
-        '-m', 'uvicorn', '--factory', 'app.main:create_app',
-        '--reload', '--reload-dir', 'app',
-        '--host', '0.0.0.0', '--port', "$Port"
-    )
+    Invoke-Native $VenvPython @('-m', 'scripts.dev_server', "$Port")
 } catch {
     Write-Host $_ -ForegroundColor Red
     exit 1
